@@ -121,6 +121,9 @@ export interface Complaint {
   attachments?: ComplaintAttachment[];
   reporterName: string;
   reporterContact: string;
+  reporterPhone?: string;
+  reporterEmail?: string;
+  isAnonymous?: boolean;
   truthConfirmed?: boolean;
   status: ComplaintStatus;
   urgency: ComplaintUrgency;
@@ -151,6 +154,9 @@ export interface NewComplaintInput {
   attachments?: ComplaintAttachment[];
   reporterName: string;
   reporterContact: string;
+  reporterPhone?: string;
+  reporterEmail?: string;
+  isAnonymous?: boolean;
   truthConfirmed: boolean;
   urgency: ComplaintUrgency;
 }
@@ -214,12 +220,9 @@ export function normalizeContactKey(contact: string): string {
   return digits || trimmed;
 }
 
-export function isValidContactFormat(contact: string): boolean {
-  const trimmed = contact.trim();
+export function isValidPhoneFormat(phone: string): boolean {
+  const trimmed = phone.trim();
   if (!trimmed) return false;
-  if (trimmed.includes('@')) {
-    return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed);
-  }
   const stripped = trimmed.replace(/[\s\-().+]/g, '');
   if (!/^\d{9,15}$/.test(stripped)) {
     return false;
@@ -230,6 +233,99 @@ export function isValidContactFormat(contact: string): boolean {
     stripped.startsWith('02') ||
     stripped.startsWith('62')
   );
+}
+
+export function isValidEmailFormat(email: string): boolean {
+  const trimmed = email.trim();
+  if (!trimmed) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed);
+}
+
+export function isValidContactFormat(contact: string): boolean {
+  const trimmed = contact.trim();
+  if (!trimmed) return false;
+  if (trimmed.includes('@')) {
+    return isValidEmailFormat(trimmed);
+  }
+  return isValidPhoneFormat(trimmed);
+}
+
+export function getComplaintContactsForLimit(complaint: {
+  reporterContact?: string;
+  reporterPhone?: string;
+  reporterEmail?: string;
+}): string[] {
+  const keys = new Set<string>();
+  if (complaint.reporterPhone?.trim()) {
+    keys.add(normalizeContactKey(complaint.reporterPhone));
+  }
+  if (complaint.reporterEmail?.trim()) {
+    keys.add(normalizeContactKey(complaint.reporterEmail));
+  }
+  if (complaint.reporterContact?.trim()) {
+    const parts = complaint.reporterContact.split('·');
+    for (const part of parts) {
+      const cleaned = part.trim();
+      if (cleaned) {
+        keys.add(normalizeContactKey(cleaned));
+      }
+    }
+  }
+  return Array.from(keys);
+}
+
+export function maskNameToInitials(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'anonim') {
+    return 'Anonim';
+  }
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return 'Anonim';
+  return words
+    .map((word) => {
+      const firstChar = word.charAt(0).toUpperCase();
+      return firstChar ? `${firstChar}.` : '';
+    })
+    .filter(Boolean)
+    .join(' ');
+}
+
+export function formatReporterDisplayName(
+  reporterName: string,
+  options: { isStaffMode: boolean; isAnonymous?: boolean }
+): string {
+  const trimmed = reporterName.trim();
+  const isAnonName = !trimmed || trimmed.toLowerCase() === 'anonim';
+  if (options.isStaffMode) {
+    if (options.isAnonymous) {
+      return isAnonName ? 'Anonim' : `${trimmed} (Anonim di publik)`;
+    }
+    return isAnonName ? 'Anonim' : trimmed;
+  }
+  if (options.isAnonymous || isAnonName) {
+    return 'Anonim';
+  }
+  return maskNameToInitials(trimmed);
+}
+
+export function formatContactForDisplay(
+  complaint: Pick<Complaint, 'reporterContact' | 'reporterPhone' | 'reporterEmail'>,
+  isStaffMode: boolean
+): string {
+  if (!isStaffMode) {
+    return 'Terlindungi (hanya terlihat petugas)';
+  }
+  const parts: string[] = [];
+  if (complaint.reporterPhone?.trim()) {
+    parts.push(complaint.reporterPhone.trim());
+  }
+  if (complaint.reporterEmail?.trim()) {
+    parts.push(complaint.reporterEmail.trim());
+  }
+  if (parts.length > 0) {
+    return parts.join(' · ');
+  }
+  return complaint.reporterContact;
 }
 
 export function isSameLocalDay(isoA: string, isoB: string): boolean {

@@ -259,22 +259,22 @@ export function LocationPickerModal({
       aria-labelledby="map-modal-title"
     >
       <div
-        className="fixed inset-0 bg-slate-900/45 backdrop-blur-[1px]"
+        className="fixed inset-0 bg-slate-900/55 dark:bg-slate-950/75 backdrop-blur-[1px]"
         onClick={onClose}
         aria-hidden="true"
       />
 
-      <div className="relative z-10 w-full max-w-2xl bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="relative z-10 w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-2xl shadow-xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3">
           <div>
             <h3
               id="map-modal-title"
-              className="text-base font-bold text-slate-900"
+              className="text-base font-bold text-slate-900 dark:text-slate-100"
             >
               Pilih Lokasi Kejadian di Peta
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-sm text-slate-600 dark:text-slate-300 mt-0.5">
               Sentuh area pada peta atau geser pin biru ke titik kejadian yang tepat.
             </p>
           </div>
@@ -282,18 +282,18 @@ export function LocationPickerModal({
             type="button"
             onClick={onClose}
             aria-label="Tutup peta"
-            className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
+            className="p-2 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Search & GPS Toolbar */}
-        <div className="px-5 py-3 border-b border-slate-100 bg-slate-50/70 space-y-2">
+        <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 space-y-2">
           <div className="flex flex-col sm:flex-row gap-2">
             <div className="relative flex-1">
               <Search
-                className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                className="w-4 h-4 text-slate-500 dark:text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                 aria-hidden="true"
               />
               <input
@@ -306,9 +306,9 @@ export function LocationPickerModal({
                     void handleSearchPlace();
                   }
                 }}
-                placeholder="Cari jalan, sekolah, pasar, atau kelurahan..."
+                placeholder="Cari jalan atau area..."
                 aria-label="Cari tempat di peta"
-                className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600"
+                className="w-full pl-9 pr-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:border-blue-600"
               />
             </div>
             <div className="flex items-center gap-2">
@@ -316,49 +316,49 @@ export function LocationPickerModal({
                 type="button"
                 onClick={() => void handleSearchPlace()}
                 disabled={searchLoading}
-                className="px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
+                className="px-3.5 py-2 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
               >
                 {searchLoading ? 'Mencari...' : 'Cari di Peta'}
               </button>
               <button
                 type="button"
                 onClick={handleCenterOnGps}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap"
               >
-                <Crosshair className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
+                <Crosshair className="w-4 h-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
                 <span>Lokasi Saya</span>
               </button>
             </div>
           </div>
           {searchError && (
-            <p className="text-xs text-rose-600">{searchError}</p>
+            <p className="text-sm font-medium text-rose-700 dark:text-rose-300">{searchError}</p>
           )}
         </div>
 
         {/* Leaflet Map Container */}
-        <div className="relative w-full h-72 sm:h-80 bg-slate-100">
+        <div className="relative w-full h-72 sm:h-80 bg-slate-100 dark:bg-slate-800">
           <div ref={mapContainerRef} className="w-full h-full z-0" />
         </div>
 
         {/* Selected Location Preview + Actions */}
-        <div className="px-5 py-4 border-t border-slate-200 bg-white space-y-3">
+        <div className="px-5 py-4 border-t border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 space-y-3">
           <div className="flex items-start gap-2.5">
             <MapPin
-              className="w-4 h-4 text-blue-700 mt-0.5 shrink-0"
+              className="w-4 h-4 text-blue-700 dark:text-blue-400 mt-0.5 shrink-0"
               aria-hidden="true"
             />
             <div className="min-w-0 flex-1">
-              <div className="text-xs font-semibold text-slate-500">
+              <div className="text-sm font-semibold text-slate-600 dark:text-slate-300">
                 Alamat / Titik Terpilih
               </div>
-              <div className="text-sm font-medium text-slate-900 mt-0.5 flex items-center gap-2">
+              <div className="text-base font-medium text-slate-900 dark:text-slate-100 mt-0.5 flex items-center gap-2">
                 {isGeocoding ? (
                   <>
                     <Loader2
-                      className="w-3.5 h-3.5 animate-spin text-blue-600 shrink-0"
+                      className="w-4 h-4 animate-spin text-blue-600 dark:text-blue-400 shrink-0"
                       aria-hidden="true"
                     />
-                    <span className="text-slate-500">
+                    <span className="text-slate-600 dark:text-slate-300">
                       Membaca nama jalan dari peta...
                     </span>
                   </>
@@ -366,7 +366,7 @@ export function LocationPickerModal({
                   <span>{resolvedAddress}</span>
                 )}
               </div>
-              <div className="text-[11px] text-slate-400 font-mono tabular-nums mt-0.5">
+              <div className="text-sm font-medium text-slate-600 dark:text-slate-300 tabular-nums mt-0.5">
                 Koordinat: {selectedCoords.lat.toFixed(5)},{' '}
                 {selectedCoords.lng.toFixed(5)}
               </div>
@@ -377,7 +377,7 @@ export function LocationPickerModal({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors"
+              className="px-4 py-2 text-sm font-medium text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg transition-colors"
             >
               Batal
             </button>
@@ -388,7 +388,7 @@ export function LocationPickerModal({
                 onClose();
               }}
               disabled={isGeocoding}
-              className="px-5 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg transition-colors duration-200"
+              className="px-5 py-2 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg transition-colors duration-200"
             >
               Pakai lokasi ini
             </button>

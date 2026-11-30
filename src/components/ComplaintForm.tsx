@@ -2,12 +2,15 @@ import { ChangeEvent, FormEvent, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
+  Check,
   CheckCircle2,
+  Copy,
   Crosshair,
   Film,
   ImagePlus,
   Loader2,
   MapPin,
+  Search,
   Trash2,
 } from 'lucide-react';
 import {
@@ -19,8 +22,10 @@ import {
   ComplaintUrgency,
   DAILY_COMPLAINT_LIMIT,
   NewComplaintInput,
+  getComplaintContactsForLimit,
   isSameLocalDay,
-  isValidContactFormat,
+  isValidEmailFormat,
+  isValidPhoneFormat,
   normalizeContactKey,
 } from '../types/complaint';
 import {
@@ -37,7 +42,9 @@ interface ComplaintFormProps {
 
 interface FormErrors {
   reporterName?: string;
-  reporterContact?: string;
+  reporterPhone?: string;
+  reporterEmail?: string;
+  contactRequired?: string;
   location?: string;
   title?: string;
   description?: string;
@@ -96,7 +103,9 @@ function readImageAsCompactDataUrl(file: File): Promise<string> {
   });
 }
 
-function getVideoDurationSeconds(file: File): Promise<{ url: string; duration: number }> {
+function getVideoDurationSeconds(
+  file: File
+): Promise<{ url: string; duration: number }> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const video = document.createElement('video');
@@ -119,7 +128,9 @@ export function ComplaintForm({
   onViewTicket,
 }: ComplaintFormProps) {
   const [reporterName, setReporterName] = useState('');
-  const [reporterContact, setReporterContact] = useState('');
+  const [isAnonymous, setIsAnonymous] = useState(false);
+  const [reporterPhone, setReporterPhone] = useState('');
+  const [reporterEmail, setReporterEmail] = useState('');
   const [category, setCategory] = useState<ComplaintCategory>(
     'Infrastruktur & Jalan'
   );
@@ -140,6 +151,7 @@ export function ComplaintForm({
   const [submittedTicketCode, setSubmittedTicketCode] = useState<string | null>(
     null
   );
+  const [copiedTicket, setCopiedTicket] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
   const [locationHelperMessage, setLocationHelperMessage] = useState<
     string | null
@@ -154,39 +166,84 @@ export function ComplaintForm({
   const videoAttachments = attachments.filter((a) => a.kind === 'video');
 
   const todayIso = new Date().toISOString();
-  const normalizedContact = normalizeContactKey(reporterContact);
-  const todayComplaintsForContact =
-    reporterContact.trim() && isValidContactFormat(reporterContact)
-      ? complaints.filter(
-          (item) =>
-            isSameLocalDay(item.createdAt, todayIso) &&
-            normalizeContactKey(item.reporterContact) === normalizedContact
-        ).length
-      : 0;
+  const phoneKey =
+    reporterPhone.trim() && isValidPhoneFormat(reporterPhone)
+      ? normalizeContactKey(reporterPhone)
+      : '';
+  const emailKey =
+    reporterEmail.trim() && isValidEmailFormat(reporterEmail)
+      ? normalizeContactKey(reporterEmail)
+      : '';
+
+  const phoneTodayCount = phoneKey
+    ? complaints.filter(
+        (item) =>
+          isSameLocalDay(item.createdAt, todayIso) &&
+          getComplaintContactsForLimit(item).includes(phoneKey)
+      ).length
+    : 0;
+
+  const emailTodayCount = emailKey
+    ? complaints.filter(
+        (item) =>
+          isSameLocalDay(item.createdAt, todayIso) &&
+          getComplaintContactsForLimit(item).includes(emailKey)
+      ).length
+    : 0;
+
+  const maxTodayComplaintsForContact = Math.max(
+    phoneTodayCount,
+    emailTodayCount
+  );
   const isDailyLimitReached =
-    todayComplaintsForContact >= DAILY_COMPLAINT_LIMIT;
+    maxTodayComplaintsForContact >= DAILY_COMPLAINT_LIMIT;
+
+  const buildCombinedContact = () => {
+    const parts: string[] = [];
+    if (reporterPhone.trim()) parts.push(reporterPhone.trim());
+    if (reporterEmail.trim()) parts.push(reporterEmail.trim());
+    return parts.join(' · ');
+  };
 
   const validate = (): FormErrors => {
     const nextErrors: FormErrors = {};
     const trimmedName = reporterName.trim();
-    if (!trimmedName) {
+
+    if (!isAnonymous) {
+      if (!trimmedName) {
+        nextErrors.reporterName =
+          'Mohon isi nama lengkap Anda, atau centang "Kirim sebagai anonim".';
+      } else if (trimmedName.length < 2 || !/[a-zA-ZÀ-ÿ]/.test(trimmedName)) {
+        nextErrors.reporterName =
+          'Mohon tulis nama lengkap yang valid (minimal 2 huruf).';
+      }
+    } else if (
+      trimmedName &&
+      (trimmedName.length < 2 || !/[a-zA-ZÀ-ÿ]/.test(trimmedName))
+    ) {
       nextErrors.reporterName =
-        'Mohon isi nama lengkap Anda agar petugas mengetahui siapa yang melapor.';
-    } else if (trimmedName.length < 2 || !/[a-zA-ZÀ-ÿ]/.test(trimmedName)) {
-      nextErrors.reporterName =
-        'Mohon tulis nama lengkap yang valid (minimal 2 huruf, bukan angka saja).';
+        'Nama minimal 2 huruf, atau kosongkan bila ingin anonim penuh.';
     }
 
-    const trimmedContact = reporterContact.trim();
-    if (!trimmedContact) {
-      nextErrors.reporterContact =
-        'Mohon isi nomor HP, WhatsApp, atau email yang bisa dihubungi.';
-    } else if (!isValidContactFormat(trimmedContact)) {
-      nextErrors.reporterContact =
-        'Format kontak belum sesuai. Masukkan nomor HP Indonesia (contoh: 0812-3456-7890) atau alamat email yang benar (contoh: nama@email.id).';
-    } else if (isDailyLimitReached) {
-      nextErrors.reporterContact =
-        'Mohon maaf, kontak ini sudah mencapai batas 5 aduan untuk hari ini. Anda dapat melapor kembali besok.';
+    const trimmedPhone = reporterPhone.trim();
+    const trimmedEmail = reporterEmail.trim();
+
+    if (!trimmedPhone && !trimmedEmail) {
+      nextErrors.contactRequired =
+        'Wajib mengisi salah satu kontak: Nomor HP atau Email agar petugas dapat memberi kabar.';
+    } else {
+      if (trimmedPhone && !isValidPhoneFormat(trimmedPhone)) {
+        nextErrors.reporterPhone =
+          'Format nomor HP belum sesuai (contoh: 0812-3456-7890).';
+      }
+      if (trimmedEmail && !isValidEmailFormat(trimmedEmail)) {
+        nextErrors.reporterEmail =
+          'Format email belum sesuai (contoh: nama@email.id).';
+      }
+      if (isDailyLimitReached) {
+        nextErrors.contactRequired =
+          'Mohon maaf, kontak ini sudah mencapai batas 5 aduan untuk hari ini. Anda dapat melapor kembali besok.';
+      }
     }
 
     if (!location.trim()) {
@@ -214,7 +271,9 @@ export function ComplaintForm({
       }
     }
     setReporterName('');
-    setReporterContact('');
+    setIsAnonymous(false);
+    setReporterPhone('');
+    setReporterEmail('');
     setCategory('Infrastruktur & Jalan');
     setLocation('');
     setNearestLandmark('');
@@ -235,7 +294,7 @@ export function ComplaintForm({
     setLocationHelperMessage(null);
     if (!('geolocation' in navigator)) {
       setLocationHelperMessage(
-        'Perangkat Anda belum mendukung pengambilan lokasi otomatis. Silakan ketik alamat atau pilih di peta.'
+        'Perangkat Anda belum mendukung lokasi otomatis. Silakan ketik alamat atau pilih di peta.'
       );
       return;
     }
@@ -257,7 +316,7 @@ export function ComplaintForm({
       () => {
         setIsLocating(false);
         setLocationHelperMessage(
-          'Izin lokasi belum diberikan. Tidak apa-apa, Anda tetap dapat mengetik alamat langsung atau memilih titik melalui tombol "Tidak tahu alamatnya? Pilih di peta".'
+          'Izin lokasi belum diberikan. Anda tetap bisa mengetik alamat atau memilih titik di peta.'
         );
       },
       { enableHighAccuracy: true, timeout: 10000 }
@@ -399,15 +458,17 @@ export function ComplaintForm({
       setErrors(validationErrors);
       const firstErrorFieldId = validationErrors.reporterName
         ? 'reporterName'
-        : validationErrors.reporterContact
-          ? 'reporterContact'
-          : validationErrors.location
-            ? 'location'
-            : validationErrors.title
-              ? 'title'
-              : validationErrors.description
-                ? 'description'
-                : 'truthConfirmed';
+        : validationErrors.reporterPhone || validationErrors.contactRequired
+          ? 'reporterPhone'
+          : validationErrors.reporterEmail
+            ? 'reporterEmail'
+            : validationErrors.location
+              ? 'location'
+              : validationErrors.title
+                ? 'title'
+                : validationErrors.description
+                  ? 'description'
+                  : 'truthConfirmed';
       document.getElementById(firstErrorFieldId)?.focus();
       return;
     }
@@ -420,15 +481,22 @@ export function ComplaintForm({
     if (isDailyLimitReached) {
       setIsReviewStep(false);
       setErrors({
-        reporterContact:
+        contactRequired:
           'Mohon maaf, kontak ini sudah mencapai batas 5 aduan untuk hari ini. Anda dapat melapor kembali besok.',
       });
       return;
     }
 
+    const effectiveName = isAnonymous
+      ? reporterName.trim() || 'Anonim'
+      : reporterName.trim();
+
     const createdTicket = onSubmit({
-      reporterName: reporterName.trim(),
-      reporterContact: reporterContact.trim(),
+      reporterName: effectiveName,
+      reporterContact: buildCombinedContact(),
+      reporterPhone: reporterPhone.trim() || undefined,
+      reporterEmail: reporterEmail.trim() || undefined,
+      isAnonymous,
       category,
       location: location.trim(),
       nearestLandmark: nearestLandmark.trim() || undefined,
@@ -440,9 +508,12 @@ export function ComplaintForm({
       urgency,
     });
 
-    // Clear state without revoking URLs that were just passed into the new complaint
+    if (!createdTicket) return;
+
     setReporterName('');
-    setReporterContact('');
+    setIsAnonymous(false);
+    setReporterPhone('');
+    setReporterEmail('');
     setCategory('Infrastruktur & Jalan');
     setLocation('');
     setNearestLandmark('');
@@ -457,7 +528,26 @@ export function ComplaintForm({
     setIsReviewStep(false);
     setLocationHelperMessage(null);
     setAttachmentError(null);
+    setCopiedTicket(false);
     setSubmittedTicketCode(createdTicket);
+  };
+
+  const handleCopyTicketCode = async () => {
+    if (!submittedTicketCode) return;
+    try {
+      await navigator.clipboard.writeText(submittedTicketCode);
+      setCopiedTicket(true);
+      window.setTimeout(() => setCopiedTicket(false), 2500);
+    } catch {
+      const temp = document.createElement('textarea');
+      temp.value = submittedTicketCode;
+      document.body.appendChild(temp);
+      temp.select();
+      document.execCommand('copy');
+      document.body.removeChild(temp);
+      setCopiedTicket(true);
+      window.setTimeout(() => setCopiedTicket(false), 2500);
+    }
   };
 
   const hasValidationErrors = Object.values(errors).some(Boolean);
@@ -465,75 +555,104 @@ export function ComplaintForm({
   return (
     <div className="space-y-6">
       <div className="max-w-2xl">
-        <div className="text-xs font-semibold text-blue-700 font-mono tabular-nums">
+        <div className="text-sm font-semibold text-blue-700 dark:text-blue-400 tabular-nums">
           03 — Buat Aduan
         </div>
-        <h2 className="mt-1.5 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 text-balance">
+        <h2 className="mt-1.5 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-50 text-balance">
           Sampaikan Keluhan Anda
         </h2>
-        <p className="mt-1.5 text-base text-slate-600">
+        <p className="mt-1.5 text-base text-slate-700 dark:text-slate-300">
           Isi formulir singkat di bawah ini dengan bahasa sehari-hari. Sebelum dikirim, Anda bisa memeriksa kembali ringkasan laporan Anda.
         </p>
       </div>
 
-      {submittedTicketCode && (
+      {submittedTicketCode ? (
+        /* Layar Sukses Setelah Aduan Terkirim */
         <div
           role="status"
           aria-live="polite"
-          className="bg-emerald-50 border border-emerald-200 rounded-xl p-5 sm:p-6 max-w-4xl flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          className="bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 rounded-2xl p-6 sm:p-10 max-w-3xl shadow-xs text-center space-y-6"
         >
-          <div className="flex items-start gap-3">
-            <CheckCircle2
-              className="w-6 h-6 text-emerald-700 mt-0.5 shrink-0"
-              aria-hidden="true"
-            />
-            <div>
-              <p className="text-base font-semibold text-emerald-950">
-                Terima kasih, aduan Anda sudah kami terima. Nomor tiket:{' '}
-                <span className="font-mono font-bold">
-                  {submittedTicketCode}
-                </span>
-                .
-              </p>
-              <p className="mt-1 text-sm text-emerald-900">
-                Catat atau salin nomor tiket di atas untuk memantau perkembangan penanganan kapan saja.
-              </p>
+          <div className="w-14 h-14 mx-auto rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 flex items-center justify-center">
+            <CheckCircle2 className="w-8 h-8" aria-hidden="true" />
+          </div>
+
+          <div className="space-y-2">
+            <h3 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-50">
+              Aduan Anda Berhasil Dikirim
+            </h3>
+            <p className="text-base text-slate-700 dark:text-slate-300 max-w-lg mx-auto">
+              Simpan nomor tiket di bawah ini untuk memantau perkembangan penanganan laporan Anda kapan saja.
+            </p>
+          </div>
+
+          <div className="bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 rounded-xl px-6 py-5 max-w-md mx-auto space-y-1.5">
+            <div className="text-sm font-semibold text-slate-600 dark:text-slate-300">
+              Nomor Tiket Aduan Anda
+            </div>
+            <div className="text-3xl sm:text-4xl font-bold tracking-tight text-blue-700 dark:text-blue-400 tabular-nums select-all">
+              {submittedTicketCode}
             </div>
           </div>
-          <div className="flex items-center gap-2.5 shrink-0">
+
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={handleCopyTicketCode}
+              className={`inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold rounded-xl border transition-colors whitespace-nowrap ${
+                copiedTicket
+                  ? 'bg-emerald-600 text-white border-emerald-600'
+                  : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700'
+              }`}
+            >
+              {copiedTicket ? (
+                <>
+                  <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Nomor Tiket Tersalin</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Salin Nomor Tiket</span>
+                </>
+              )}
+            </button>
+
             {onViewTicket && (
               <button
                 type="button"
                 onClick={() => onViewTicket(submittedTicketCode)}
-                className="px-4 py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors duration-200 whitespace-nowrap"
+                className="inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition-colors whitespace-nowrap"
               >
-                Cek Status Tiket
+                <Search className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Cek Status</span>
               </button>
             )}
+          </div>
+
+          <div className="pt-2">
             <button
               type="button"
               onClick={() => setSubmittedTicketCode(null)}
-              className="px-3.5 py-2.5 text-sm font-medium text-emerald-900 bg-white border border-emerald-200 hover:bg-emerald-100 rounded-lg transition-colors duration-200 whitespace-nowrap"
+              className="text-sm font-semibold text-blue-700 dark:text-blue-400 hover:underline"
             >
-              Tutup
+              Buat Aduan Baru Lainnya
             </button>
           </div>
         </div>
-      )}
-
-      {/* Step 2: Layar Ringkasan Sebelum Mengirim Aduan */}
-      {isReviewStep ? (
-        <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-6 max-w-4xl">
-          <div className="flex items-start gap-3 pb-4 border-b border-slate-100">
+      ) : isReviewStep ? (
+        /* Step 2: Layar Ringkasan Sebelum Mengirim Aduan */
+        <div className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-6 sm:p-8 space-y-6 max-w-4xl shadow-xs">
+          <div className="flex items-start gap-3 pb-4 border-b border-slate-200 dark:border-slate-700">
             <CheckCircle2
-              className="w-5 h-5 text-blue-700 mt-0.5 shrink-0"
+              className="w-5 h-5 text-blue-700 dark:text-blue-400 mt-0.5 shrink-0"
               aria-hidden="true"
             />
             <div>
-              <h3 className="text-lg font-bold text-slate-900">
-                Periksa Ringkasan Aduan Anda
+              <h3 className="text-lg font-bold text-slate-900 dark:text-slate-50">
+                Periksa Kembali Isian Aduan Anda
               </h3>
-              <p className="mt-0.5 text-sm text-slate-600">
+              <p className="mt-0.5 text-sm text-slate-700 dark:text-slate-300">
                 Pastikan data diri, lokasi, dan cerita keluhan sudah benar sebelum menekan tombol <strong>Kirim Aduan</strong>.
               </p>
             </div>
@@ -541,41 +660,48 @@ export function ComplaintForm({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 text-sm">
             <div>
-              <div className="text-xs font-medium text-slate-500">
+              <div className="text-sm font-semibold text-slate-600 dark:text-slate-300">
                 Nama Pelapor
               </div>
-              <div className="mt-1 font-semibold text-slate-900">
-                {reporterName}
+              <div className="mt-1 font-semibold text-slate-900 dark:text-slate-100">
+                {isAnonymous
+                  ? reporterName.trim()
+                    ? `${reporterName.trim()} (tampil Anonim di publik)`
+                    : 'Anonim'
+                  : reporterName.trim()}
               </div>
             </div>
 
             <div>
-              <div className="text-xs font-medium text-slate-500">
+              <div className="text-sm font-semibold text-slate-600 dark:text-slate-300">
                 Kontak yang Bisa Dihubungi
               </div>
-              <div className="mt-1 font-semibold text-slate-900">
-                {reporterContact}
+              <div className="mt-1 font-semibold text-slate-900 dark:text-slate-100 space-y-0.5">
+                {reporterPhone.trim() && <div>HP: {reporterPhone.trim()}</div>}
+                {reporterEmail.trim() && (
+                  <div>Email: {reporterEmail.trim()}</div>
+                )}
               </div>
             </div>
 
             <div>
-              <div className="text-xs font-medium text-slate-500">
+              <div className="text-sm font-semibold text-slate-600 dark:text-slate-300">
                 Kategori Keluhan
               </div>
-              <div className="mt-1 font-semibold text-slate-900 inline-flex items-center gap-2">
+              <div className="mt-1 font-semibold text-slate-900 dark:text-slate-100 inline-flex items-center gap-2">
                 <CategoryIcon
                   category={category}
-                  className="w-4 h-4 text-blue-700 shrink-0"
+                  className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0"
                 />
                 <span>{category}</span>
               </div>
             </div>
 
             <div>
-              <div className="text-xs font-medium text-slate-500">
+              <div className="text-sm font-semibold text-slate-600 dark:text-slate-300">
                 Tingkat Urgensi
               </div>
-              <div className="mt-1 font-semibold text-slate-900">
+              <div className="mt-1 font-semibold text-slate-900 dark:text-slate-100">
                 {urgency === 'prioritas'
                   ? 'Segera / Prioritas'
                   : 'Biasa / Normal'}
@@ -583,49 +709,49 @@ export function ComplaintForm({
             </div>
 
             <div className="sm:col-span-2">
-              <div className="text-xs font-medium text-slate-500">
+              <div className="text-sm font-semibold text-slate-600 dark:text-slate-300">
                 Lokasi Kejadian
               </div>
-              <div className="mt-1 font-semibold text-slate-900">
+              <div className="mt-1 font-semibold text-slate-900 dark:text-slate-100">
                 {location}
               </div>
               {nearestLandmark.trim() && (
-                <div className="mt-0.5 text-sm text-slate-700">
+                <div className="mt-0.5 text-sm text-slate-700 dark:text-slate-300">
                   Patokan terdekat: {nearestLandmark.trim()}
                 </div>
               )}
               {coordinates && (
-                <div className="mt-0.5 text-xs font-mono text-slate-500 tabular-nums">
+                <div className="mt-0.5 text-sm text-slate-600 dark:text-slate-300 tabular-nums">
                   Titik peta: {coordinates.lat.toFixed(5)},{' '}
                   {coordinates.lng.toFixed(5)}
                 </div>
               )}
             </div>
 
-            <div className="sm:col-span-2 pt-3 border-t border-slate-100">
-              <div className="text-xs font-medium text-slate-500">
+            <div className="sm:col-span-2 pt-3 border-t border-slate-200 dark:border-slate-700">
+              <div className="text-sm font-semibold text-slate-600 dark:text-slate-300">
                 Judul Keluhan
               </div>
-              <div className="mt-1 text-base font-bold text-slate-900">
+              <div className="mt-1 text-base font-bold text-slate-900 dark:text-slate-100">
                 {title}
               </div>
             </div>
 
             <div className="sm:col-span-2">
-              <div className="text-xs font-medium text-slate-500">
+              <div className="text-sm font-semibold text-slate-600 dark:text-slate-300">
                 Uraian Keluhan
               </div>
-              <p className="mt-1 text-slate-700 leading-relaxed whitespace-pre-line">
+              <p className="mt-1 text-base text-slate-800 dark:text-slate-200 leading-relaxed whitespace-pre-line">
                 {description}
               </p>
             </div>
 
-            <div className="sm:col-span-2 pt-3 border-t border-slate-100">
-              <div className="text-xs font-medium text-slate-500 mb-2">
+            <div className="sm:col-span-2 pt-3 border-t border-slate-200 dark:border-slate-700">
+              <div className="text-sm font-semibold text-slate-600 dark:text-slate-300 mb-2">
                 Lampiran Bukti
               </div>
               {attachments.length === 0 ? (
-                <p className="text-xs text-slate-500">
+                <p className="text-sm text-slate-600 dark:text-slate-300">
                   Tidak ada foto atau video yang dilampirkan.
                 </p>
               ) : (
@@ -633,13 +759,13 @@ export function ComplaintForm({
                   {attachments.map((att) => (
                     <div
                       key={att.id}
-                      className="border border-slate-200 rounded-lg p-2.5 bg-slate-50/70 space-y-2"
+                      className="border border-slate-300 dark:border-slate-700 rounded-lg p-2.5 bg-slate-50 dark:bg-slate-800/70 space-y-2"
                     >
                       {att.kind === 'image' ? (
                         <img
                           src={att.url}
                           alt={att.name}
-                          className="w-full h-36 object-cover rounded-md bg-slate-100"
+                          className="w-full h-36 object-cover rounded-md bg-slate-100 dark:bg-slate-800"
                         />
                       ) : (
                         <video
@@ -648,7 +774,7 @@ export function ComplaintForm({
                           className="w-full h-36 rounded-md bg-slate-900"
                         />
                       )}
-                      <div className="text-xs text-slate-600 truncate tabular-nums">
+                      <div className="text-sm text-slate-700 dark:text-slate-200 truncate tabular-nums">
                         {att.name} · {formatFileSize(att.sizeBytes)}
                         {att.durationSeconds
                           ? ` · ${att.durationSeconds} dtk`
@@ -660,25 +786,25 @@ export function ComplaintForm({
               )}
             </div>
 
-            <div className="sm:col-span-2 pt-3 border-t border-slate-100">
-              <div className="text-xs font-medium text-slate-500">
+            <div className="sm:col-span-2 pt-3 border-t border-slate-200 dark:border-slate-700">
+              <div className="text-sm font-semibold text-slate-600 dark:text-slate-300">
                 Pernyataan Pelapor
               </div>
-              <div className="mt-1 inline-flex items-center gap-1.5 text-sm font-medium text-emerald-800">
+              <div className="mt-1 inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-800 dark:text-emerald-300">
                 <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>Saya menyatakan informasi ini benar</span>
               </div>
-              <p className="mt-0.5 text-xs text-slate-500">
+              <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-300">
                 Aduan baru akan berstatus <strong>Belum terverifikasi</strong> sampai diperiksa oleh petugas Humas.
               </p>
             </div>
           </div>
 
-          <div className="pt-4 border-t border-slate-100 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3">
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-700 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3">
             <button
               type="button"
               onClick={() => setIsReviewStep(false)}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap"
             >
               <ArrowLeft className="w-4 h-4" aria-hidden="true" />
               <span>Ubah Isian</span>
@@ -686,7 +812,7 @@ export function ComplaintForm({
             <button
               type="button"
               onClick={handleFinalSubmit}
-              className="px-6 py-3 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap"
+              className="px-6 py-3 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap"
             >
               Kirim Aduan
             </button>
@@ -697,20 +823,29 @@ export function ComplaintForm({
         <form
           onSubmit={handleGoToReview}
           noValidate
-          className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-6 max-w-4xl"
+          className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-5 sm:p-8 space-y-6 max-w-4xl shadow-xs"
         >
           {/* Identitas Pelapor */}
           <div className="space-y-4">
-            <h3 className="text-sm font-semibold text-slate-900 border-b border-slate-100 pb-2">
+            <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100 border-b border-slate-200 dark:border-slate-700 pb-2">
               1. Data Diri Pelapor
             </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+
+            {/* Nama + Opsi Anonim */}
+            <div className="space-y-3">
               <div>
                 <label
                   htmlFor="reporterName"
-                  className="block text-sm font-medium text-slate-800 mb-1.5"
+                  className="block text-sm font-semibold text-slate-800 dark:text-slate-100 mb-1.5"
                 >
-                  Nama Lengkap <span className="text-rose-600">*</span>
+                  Nama Lengkap{' '}
+                  {isAnonymous ? (
+                    <span className="font-normal text-slate-600 dark:text-slate-300">
+                      (opsional jika anonim)
+                    </span>
+                  ) : (
+                    <span className="text-rose-700 dark:text-rose-400">*</span>
+                  )}
                 </label>
                 <input
                   id="reporterName"
@@ -725,17 +860,17 @@ export function ComplaintForm({
                       }));
                     }
                   }}
-                  placeholder="Contoh: Agus Hermawan"
-                  className={`w-full px-3.5 py-2.5 text-sm rounded-lg border bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
+                  placeholder="Nama lengkap Anda"
+                  className={`w-full px-3.5 py-2.5 text-base rounded-lg border bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
                     errors.reporterName
-                      ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/15'
-                      : 'border-slate-200 focus:border-blue-600 focus:ring-blue-600/15'
+                      ? 'border-rose-500 focus:border-rose-600 focus:ring-rose-500/20'
+                      : 'border-slate-300 dark:border-slate-600 focus:border-blue-600 focus:ring-blue-600/20'
                   }`}
                 />
                 {errors.reporterName && (
-                  <p className="mt-1.5 text-xs text-rose-600 flex items-start gap-1">
+                  <p className="mt-1.5 text-sm font-medium text-rose-700 dark:text-rose-300 flex items-start gap-1.5">
                     <AlertCircle
-                      className="w-3.5 h-3.5 mt-0.5 shrink-0"
+                      className="w-4 h-4 mt-0.5 shrink-0"
                       aria-hidden="true"
                     />
                     <span>{errors.reporterName}</span>
@@ -743,76 +878,171 @@ export function ComplaintForm({
                 )}
               </div>
 
-              <div>
-                <label
-                  htmlFor="reporterContact"
-                  className="block text-sm font-medium text-slate-800 mb-1.5"
-                >
-                  Nomor HP / WhatsApp / Email{' '}
-                  <span className="text-rose-600">*</span>
-                </label>
+              <label
+                htmlFor="isAnonymous"
+                className="inline-flex items-start gap-2.5 cursor-pointer select-none"
+              >
                 <input
-                  id="reporterContact"
-                  type="text"
-                  value={reporterContact}
+                  id="isAnonymous"
+                  type="checkbox"
+                  checked={isAnonymous}
                   onChange={(e) => {
-                    setReporterContact(e.target.value);
-                    if (errors.reporterContact) {
+                    const checked = e.target.checked;
+                    setIsAnonymous(checked);
+                    if (checked && errors.reporterName) {
                       setErrors((prev) => ({
                         ...prev,
-                        reporterContact: undefined,
+                        reporterName: undefined,
                       }));
                     }
                   }}
-                  placeholder="Contoh: 0812-3456-7890"
-                  className={`w-full px-3.5 py-2.5 text-base rounded-lg border bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
-                    errors.reporterContact
-                      ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/15'
-                      : 'border-slate-200 focus:border-blue-600 focus:ring-blue-600/15'
-                  }`}
+                  className="mt-1 w-4 h-4 rounded border-slate-400 dark:border-slate-500 text-blue-600 focus:ring-blue-600 shrink-0"
                 />
-                <p className="mt-1 text-xs text-slate-500">
-                  Masukkan nomor HP aktif (08...) atau email yang benar agar petugas dapat menghubungi Anda. Maksimal 5 aduan per kontak per hari.
-                </p>
-                {todayComplaintsForContact > 0 && !isDailyLimitReached && (
-                  <p className="mt-1 text-xs text-blue-700 font-medium tabular-nums">
-                    Kontak ini sudah mengirim {todayComplaintsForContact} dari batas {DAILY_COMPLAINT_LIMIT} aduan hari ini.
-                  </p>
-                )}
-                {isDailyLimitReached && (
-                  <p className="mt-1.5 text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 flex items-start gap-1.5">
-                    <AlertCircle
-                      className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-700"
-                      aria-hidden="true"
-                    />
-                    <span>
-                      Mohon maaf, kontak ini sudah mencapai batas 5 aduan untuk hari ini. Silakan kirim aduan baru kembali besok agar seluruh warga mendapat giliran yang adil.
-                    </span>
-                  </p>
-                )}
-                {errors.reporterContact && !isDailyLimitReached && (
-                  <p className="mt-1.5 text-xs text-rose-600 flex items-start gap-1">
-                    <AlertCircle
-                      className="w-3.5 h-3.5 mt-0.5 shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span>{errors.reporterContact}</span>
-                  </p>
-                )}
+                <span className="text-sm text-slate-800 dark:text-slate-200 leading-snug">
+                  <span className="font-semibold">Kirim sebagai anonim</span>{' '}
+                  <span className="text-slate-600 dark:text-slate-300">
+                    (nama Anda disembunyikan di daftar publik)
+                  </span>
+                </span>
+              </label>
+            </div>
+
+            {/* Kolom Nomor HP & Email Terpisah (wajib isi salah satu) */}
+            <div className="space-y-2.5 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                  Kontak Pelapor{' '}
+                  <span className="text-rose-700 dark:text-rose-400">*</span>
+                </span>
+                <span className="text-sm text-slate-600 dark:text-slate-300">
+                  Wajib isi salah satu (Nomor HP atau Email)
+                </span>
               </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="reporterPhone"
+                    className="block text-sm font-semibold text-slate-800 dark:text-slate-100 mb-1.5"
+                  >
+                    Nomor HP / WhatsApp
+                  </label>
+                  <input
+                    id="reporterPhone"
+                    type="tel"
+                    value={reporterPhone}
+                    onChange={(e) => {
+                      setReporterPhone(e.target.value);
+                      if (errors.reporterPhone || errors.contactRequired) {
+                        setErrors((prev) => ({
+                          ...prev,
+                          reporterPhone: undefined,
+                          contactRequired: undefined,
+                        }));
+                      }
+                    }}
+                    placeholder="0812-3456-7890"
+                    className={`w-full px-3.5 py-2.5 text-base rounded-lg border bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
+                      errors.reporterPhone || errors.contactRequired
+                        ? 'border-rose-500 focus:border-rose-600 focus:ring-rose-500/20'
+                        : 'border-slate-300 dark:border-slate-600 focus:border-blue-600 focus:ring-blue-600/20'
+                    }`}
+                  />
+                  {errors.reporterPhone && (
+                    <p className="mt-1.5 text-sm font-medium text-rose-700 dark:text-rose-300 flex items-start gap-1.5">
+                      <AlertCircle
+                        className="w-4 h-4 mt-0.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>{errors.reporterPhone}</span>
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="reporterEmail"
+                    className="block text-sm font-semibold text-slate-800 dark:text-slate-100 mb-1.5"
+                  >
+                    Alamat Email
+                  </label>
+                  <input
+                    id="reporterEmail"
+                    type="email"
+                    value={reporterEmail}
+                    onChange={(e) => {
+                      setReporterEmail(e.target.value);
+                      if (errors.reporterEmail || errors.contactRequired) {
+                        setErrors((prev) => ({
+                          ...prev,
+                          reporterEmail: undefined,
+                          contactRequired: undefined,
+                        }));
+                      }
+                    }}
+                    placeholder="nama@email.id"
+                    className={`w-full px-3.5 py-2.5 text-base rounded-lg border bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
+                      errors.reporterEmail || errors.contactRequired
+                        ? 'border-rose-500 focus:border-rose-600 focus:ring-rose-500/20'
+                        : 'border-slate-300 dark:border-slate-600 focus:border-blue-600 focus:ring-blue-600/20'
+                    }`}
+                  />
+                  {errors.reporterEmail && (
+                    <p className="mt-1.5 text-sm font-medium text-rose-700 dark:text-rose-300 flex items-start gap-1.5">
+                      <AlertCircle
+                        className="w-4 h-4 mt-0.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>{errors.reporterEmail}</span>
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <p className="text-sm text-slate-600 dark:text-slate-300">
+                Kontak hanya terlihat oleh petugas untuk mengabarkan hasil aduan. Maksimal 5 aduan per kontak per hari.
+              </p>
+
+              {maxTodayComplaintsForContact > 0 && !isDailyLimitReached && (
+                <p className="text-sm text-blue-800 dark:text-blue-300 font-semibold tabular-nums">
+                  Kontak ini sudah mengirim {maxTodayComplaintsForContact} dari batas {DAILY_COMPLAINT_LIMIT} aduan hari ini.
+                </p>
+              )}
+
+              {isDailyLimitReached && (
+                <p className="text-sm text-amber-950 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/70 border border-amber-300 dark:border-amber-700 rounded-lg px-3.5 py-2.5 flex items-start gap-2">
+                  <AlertCircle
+                    className="w-4 h-4 mt-0.5 shrink-0 text-amber-800 dark:text-amber-300"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Mohon maaf, kontak ini sudah mencapai batas 5 aduan untuk hari ini. Silakan kirim aduan baru kembali besok agar seluruh warga mendapat giliran yang adil.
+                  </span>
+                </p>
+              )}
+
+              {errors.contactRequired && !isDailyLimitReached && (
+                <p className="text-sm font-medium text-rose-700 dark:text-rose-300 flex items-start gap-1.5">
+                  <AlertCircle
+                    className="w-4 h-4 mt-0.5 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>{errors.contactRequired}</span>
+                </p>
+              )}
             </div>
           </div>
 
-          {/* Kategori dengan Ikon Sederhana & Urgensi */}
+          {/* Kategori dengan Pilihan Terisi Biru + Centang & Urgensi */}
           <div className="space-y-4">
-            <h3 className="text-sm font-semibold text-slate-900 border-b border-slate-100 pb-2">
+            <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100 border-b border-slate-200 dark:border-slate-700 pb-2">
               2. Pilih Kategori &amp; Lokasi Kejadian
             </h3>
 
             <div>
               <span
                 id="category-group-label"
-                className="block text-sm font-medium text-slate-800 mb-2"
+                className="block text-sm font-semibold text-slate-800 dark:text-slate-100 mb-2"
               >
                 Kategori Keluhan
               </span>
@@ -830,51 +1060,67 @@ export function ComplaintForm({
                       role="radio"
                       aria-checked={selected}
                       onClick={() => setCategory(cat)}
-                      className={`px-3.5 py-2.5 rounded-lg border text-left flex items-center gap-2.5 text-sm transition-colors ${
+                      className={`px-3.5 py-3 rounded-xl border text-left flex items-center justify-between gap-2.5 text-sm transition-colors duration-200 ${
                         selected
-                          ? 'bg-blue-50/80 border-blue-600 text-blue-900 font-semibold'
-                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                          ? 'bg-blue-600 border-blue-600 text-white font-semibold shadow-xs'
+                          : 'bg-white dark:bg-slate-800/70 border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
                       }`}
                     >
-                      <CategoryIcon
-                        category={cat}
-                        className={`w-4 h-4 shrink-0 ${
-                          selected ? 'text-blue-700' : 'text-slate-400'
-                        }`}
-                      />
-                      <span className="leading-snug">{cat}</span>
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <CategoryIcon
+                          category={cat}
+                          className={`w-4 h-4 shrink-0 ${
+                            selected
+                              ? 'text-white'
+                              : 'text-slate-600 dark:text-slate-300'
+                          }`}
+                        />
+                        <span className="leading-snug">{cat}</span>
+                      </span>
+                      {selected && (
+                        <Check
+                          className="w-4 h-4 text-white shrink-0"
+                          aria-hidden="true"
+                        />
+                      )}
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            <div className="max-w-sm">
-              <span className="block text-sm font-medium text-slate-800 mb-1.5">
+            <div className="max-w-md">
+              <span className="block text-sm font-semibold text-slate-800 dark:text-slate-100 mb-2">
                 Seberapa Mendesak?
               </span>
-              <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-lg">
+              <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
                   onClick={() => setUrgency('normal')}
-                  className={`py-2 px-3 text-xs font-medium rounded-md transition-colors ${
+                  className={`py-2.5 px-3.5 text-sm font-semibold rounded-xl border inline-flex items-center justify-center gap-2 transition-colors duration-200 ${
                     urgency === 'normal'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-blue-600 border-blue-600 text-white shadow-xs'
+                      : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
                   }`}
                 >
-                  Biasa / Normal
+                  {urgency === 'normal' && (
+                    <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>Biasa / Normal</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setUrgency('prioritas')}
-                  className={`py-2 px-3 text-xs font-medium rounded-md transition-colors ${
+                  className={`py-2.5 px-3.5 text-sm font-semibold rounded-xl border inline-flex items-center justify-center gap-2 transition-colors duration-200 ${
                     urgency === 'prioritas'
-                      ? 'bg-white text-rose-700 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-blue-600 border-blue-600 text-white shadow-xs'
+                      : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
                   }`}
                 >
-                  Segera / Prioritas
+                  {urgency === 'prioritas' && (
+                    <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>Segera / Prioritas</span>
                 </button>
               </div>
             </div>
@@ -883,9 +1129,10 @@ export function ComplaintForm({
             <div className="space-y-2.5">
               <label
                 htmlFor="location"
-                className="block text-sm font-medium text-slate-800"
+                className="block text-sm font-semibold text-slate-800 dark:text-slate-100"
               >
-                Lokasi kejadian <span className="text-rose-600">*</span>
+                Lokasi kejadian{' '}
+                <span className="text-rose-700 dark:text-rose-400">*</span>
               </label>
               <input
                 id="location"
@@ -897,11 +1144,11 @@ export function ComplaintForm({
                     setErrors((prev) => ({ ...prev, location: undefined }));
                   }
                 }}
-                placeholder="Ketik alamat atau patokan, misalnya: Jl. Merdeka No. 12, dekat Balai Desa"
-                className={`w-full px-3.5 py-2.5 text-sm rounded-lg border bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
+                placeholder="Alamat atau nama jalan"
+                className={`w-full px-3.5 py-2.5 text-base rounded-lg border bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
                   errors.location
-                    ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/15'
-                    : 'border-slate-200 focus:border-blue-600 focus:ring-blue-600/15'
+                    ? 'border-rose-500 focus:border-rose-600 focus:ring-rose-500/20'
+                    : 'border-slate-300 dark:border-slate-600 focus:border-blue-600 focus:ring-blue-600/20'
                 }`}
               />
 
@@ -910,18 +1157,15 @@ export function ComplaintForm({
                   type="button"
                   onClick={handleUseCurrentLocation}
                   disabled={isLocating}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-blue-800 dark:text-blue-200 bg-blue-50 dark:bg-blue-950/70 hover:bg-blue-100 dark:hover:bg-blue-900/70 border border-blue-300 dark:border-blue-700 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
                 >
                   {isLocating ? (
                     <Loader2
-                      className="w-3.5 h-3.5 animate-spin shrink-0"
+                      className="w-4 h-4 animate-spin shrink-0"
                       aria-hidden="true"
                     />
                   ) : (
-                    <Crosshair
-                      className="w-3.5 h-3.5 shrink-0"
-                      aria-hidden="true"
-                    />
+                    <Crosshair className="w-4 h-4 shrink-0" aria-hidden="true" />
                   )}
                   <span>
                     {isLocating ? 'Mengambil lokasi...' : 'Gunakan lokasi saya'}
@@ -931,26 +1175,26 @@ export function ComplaintForm({
                 <button
                   type="button"
                   onClick={() => setIsMapOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded-lg transition-colors whitespace-nowrap"
                 >
                   <MapPin
-                    className="w-3.5 h-3.5 text-blue-700 shrink-0"
+                    className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0"
                     aria-hidden="true"
                   />
-                  <span>Tidak tahu alamatnya? Pilih di peta</span>
+                  <span>Pilih di peta</span>
                 </button>
               </div>
 
               {coordinates && (
-                <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
-                  <span className="font-mono tabular-nums">
+                <div className="flex flex-wrap items-center gap-3 text-sm text-slate-600 dark:text-slate-300">
+                  <span className="tabular-nums">
                     Titik peta: {coordinates.lat.toFixed(5)},{' '}
                     {coordinates.lng.toFixed(5)}
                   </span>
                   <button
                     type="button"
                     onClick={() => setCoordinates(undefined)}
-                    className="text-slate-600 hover:text-rose-700 underline underline-offset-2"
+                    className="font-semibold text-slate-700 dark:text-slate-200 hover:text-rose-700 dark:hover:text-rose-300 underline underline-offset-2"
                   >
                     Hapus titik peta
                   </button>
@@ -958,15 +1202,15 @@ export function ComplaintForm({
               )}
 
               {locationHelperMessage && (
-                <p className="text-xs text-slate-600">
+                <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
                   {locationHelperMessage}
                 </p>
               )}
 
               {errors.location && (
-                <p className="text-xs text-rose-600 flex items-start gap-1">
+                <p className="text-sm font-medium text-rose-700 dark:text-rose-300 flex items-start gap-1.5">
                   <AlertCircle
-                    className="w-3.5 h-3.5 mt-0.5 shrink-0"
+                    className="w-4 h-4 mt-0.5 shrink-0"
                     aria-hidden="true"
                   />
                   <span>{errors.location}</span>
@@ -977,10 +1221,10 @@ export function ComplaintForm({
               <div className="pt-1">
                 <label
                   htmlFor="nearestLandmark"
-                  className="block text-sm font-medium text-slate-800 mb-1.5"
+                  className="block text-sm font-semibold text-slate-800 dark:text-slate-100 mb-1.5"
                 >
                   Patokan terdekat{' '}
-                  <span className="text-xs font-normal text-slate-500">
+                  <span className="font-normal text-slate-600 dark:text-slate-300">
                     (opsional)
                   </span>
                 </label>
@@ -989,11 +1233,11 @@ export function ComplaintForm({
                   type="text"
                   value={nearestLandmark}
                   onChange={(e) => setNearestLandmark(e.target.value)}
-                  placeholder="Contoh: dekat SMPN 3 atau seberang minimarket"
-                  className="w-full px-3.5 py-2.5 text-base rounded-lg border border-slate-200 bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
+                  placeholder="Contoh: depan SMPN 3"
+                  className="w-full px-3.5 py-2.5 text-base rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20"
                 />
-                <p className="mt-1 text-xs text-slate-500">
-                  Isi patokan yang mudah dikenali warga agar petugas lebih cepat menemukan titik lokasi.
+                <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                  Isi patokan sekitar agar petugas lebih cepat menemukan lokasi.
                 </p>
               </div>
             </div>
@@ -1001,16 +1245,17 @@ export function ComplaintForm({
 
           {/* Uraian & Lampiran Bukti */}
           <div className="space-y-4">
-            <h3 className="text-sm font-semibold text-slate-900 border-b border-slate-100 pb-2">
+            <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100 border-b border-slate-200 dark:border-slate-700 pb-2">
               3. Cerita Keluhan &amp; Lampiran Bukti
             </h3>
 
             <div>
               <label
                 htmlFor="title"
-                className="block text-sm font-medium text-slate-800 mb-1.5"
+                className="block text-sm font-semibold text-slate-800 dark:text-slate-100 mb-1.5"
               >
-                Judul Singkat Keluhan <span className="text-rose-600">*</span>
+                Judul Singkat Keluhan{' '}
+                <span className="text-rose-700 dark:text-rose-400">*</span>
               </label>
               <input
                 id="title"
@@ -1022,17 +1267,17 @@ export function ComplaintForm({
                     setErrors((prev) => ({ ...prev, title: undefined }));
                   }
                 }}
-                placeholder="Contoh: Lampu jalan padam di persimpangan utama"
-                className={`w-full px-3.5 py-2.5 text-sm rounded-lg border bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
+                placeholder="Judul singkat keluhan"
+                className={`w-full px-3.5 py-2.5 text-base rounded-lg border bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
                   errors.title
-                    ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/15'
-                    : 'border-slate-200 focus:border-blue-600 focus:ring-blue-600/15'
+                    ? 'border-rose-500 focus:border-rose-600 focus:ring-rose-500/20'
+                    : 'border-slate-300 dark:border-slate-600 focus:border-blue-600 focus:ring-blue-600/20'
                 }`}
               />
               {errors.title && (
-                <p className="mt-1.5 text-xs text-rose-600 flex items-start gap-1">
+                <p className="mt-1.5 text-sm font-medium text-rose-700 dark:text-rose-300 flex items-start gap-1.5">
                   <AlertCircle
-                    className="w-3.5 h-3.5 mt-0.5 shrink-0"
+                    className="w-4 h-4 mt-0.5 shrink-0"
                     aria-hidden="true"
                   />
                   <span>{errors.title}</span>
@@ -1043,9 +1288,10 @@ export function ComplaintForm({
             <div>
               <label
                 htmlFor="description"
-                className="block text-sm font-medium text-slate-800 mb-1.5"
+                className="block text-sm font-semibold text-slate-800 dark:text-slate-100 mb-1.5"
               >
-                Ceritakan Keluhan Anda <span className="text-rose-600">*</span>
+                Ceritakan Keluhan Anda{' '}
+                <span className="text-rose-700 dark:text-rose-400">*</span>
               </label>
               <textarea
                 id="description"
@@ -1057,20 +1303,20 @@ export function ComplaintForm({
                     setErrors((prev) => ({ ...prev, description: undefined }));
                   }
                 }}
-                placeholder="Jelaskan kondisi yang terjadi, sejak kapan berlangsung, dan dampaknya bagi warga..."
-                className={`w-full px-3.5 py-2.5 text-base rounded-lg border bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 resize-y ${
+                placeholder="Jelaskan kondisi dan dampaknya..."
+                className={`w-full px-3.5 py-2.5 text-base rounded-lg border bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 resize-y ${
                   errors.description
-                    ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/15'
-                    : 'border-slate-200 focus:border-blue-600 focus:ring-blue-600/15'
+                    ? 'border-rose-500 focus:border-rose-600 focus:ring-rose-500/20'
+                    : 'border-slate-300 dark:border-slate-600 focus:border-blue-600 focus:ring-blue-600/20'
                 }`}
               />
-              <p className="mt-1 text-xs text-slate-500">
+              <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
                 Tulis secara singkat dengan bahasa sehari-hari agar petugas cepat memahami masalahnya.
               </p>
               {errors.description && (
-                <p className="mt-1.5 text-xs text-rose-600 flex items-start gap-1">
+                <p className="mt-1.5 text-sm font-medium text-rose-700 dark:text-rose-300 flex items-start gap-1.5">
                   <AlertCircle
-                    className="w-3.5 h-3.5 mt-0.5 shrink-0"
+                    className="w-4 h-4 mt-0.5 shrink-0"
                     aria-hidden="true"
                   />
                   <span>{errors.description}</span>
@@ -1078,14 +1324,14 @@ export function ComplaintForm({
               )}
             </div>
 
-            {/* Kolom Opsional: Lampirkan foto atau video (maksimal 3 foto & 1 video pendek) */}
+            {/* Kolom Opsional: Lampirkan foto atau video */}
             <div className="space-y-3 pt-1">
               <label
                 htmlFor="media-attachment-input"
-                className="block text-sm font-medium text-slate-800"
+                className="block text-sm font-semibold text-slate-800 dark:text-slate-100"
               >
                 Lampirkan foto atau video{' '}
-                <span className="text-xs font-normal text-slate-500">
+                <span className="font-normal text-slate-600 dark:text-slate-300">
                   (opsional)
                 </span>
               </label>
@@ -1100,12 +1346,12 @@ export function ComplaintForm({
                 className="sr-only"
               />
 
-              <div className="border border-dashed border-slate-300 rounded-xl p-4 bg-slate-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="border border-dashed border-slate-400 dark:border-slate-600 rounded-xl p-4 bg-slate-50 dark:bg-slate-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-1">
-                  <div className="text-sm font-medium text-slate-800">
+                  <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">
                     Unggah foto kondisi lapangan atau video pendek
                   </div>
-                  <p className="text-xs text-slate-500 tabular-nums">
+                  <p className="text-sm text-slate-600 dark:text-slate-300 tabular-nums">
                     Foto terpasang: {imageAttachments.length}/3 · Video terpasang:{' '}
                     {videoAttachments.length}/1
                   </p>
@@ -1119,7 +1365,7 @@ export function ComplaintForm({
                     (imageAttachments.length >= MAX_PHOTOS &&
                       videoAttachments.length >= MAX_VIDEOS)
                   }
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-blue-700 bg-white hover:bg-blue-50 border border-blue-200 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-blue-800 dark:text-blue-200 bg-white dark:bg-slate-900 hover:bg-blue-50 dark:hover:bg-blue-950/60 border border-blue-300 dark:border-blue-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
                 >
                   {isProcessingMedia ? (
                     <Loader2
@@ -1135,12 +1381,12 @@ export function ComplaintForm({
                 </button>
               </div>
 
-              <p className="text-xs text-slate-500">
+              <p className="text-sm text-slate-600 dark:text-slate-300">
                 Batas lampiran: maksimal 3 foto (JPG/PNG) dan 1 video pendek (maksimal 30 detik atau ukuran 20 MB).
               </p>
 
               {attachmentError && (
-                <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 flex items-start gap-2">
+                <p className="text-sm font-medium text-rose-800 dark:text-rose-200 bg-rose-50 dark:bg-rose-950/70 border border-rose-300 dark:border-rose-700 rounded-lg px-3.5 py-2.5 flex items-start gap-2">
                   <AlertCircle
                     className="w-4 h-4 mt-0.5 shrink-0"
                     aria-hidden="true"
@@ -1149,19 +1395,18 @@ export function ComplaintForm({
                 </p>
               )}
 
-              {/* Pratinjau Foto & Video yang Dipilih */}
               {attachments.length > 0 && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   {attachments.map((att) => (
                     <div
                       key={att.id}
-                      className="border border-slate-200 rounded-xl p-3 bg-white space-y-2.5"
+                      className="border border-slate-300 dark:border-slate-700 rounded-xl p-3 bg-white dark:bg-slate-800 space-y-2.5"
                     >
                       {att.kind === 'image' ? (
                         <img
                           src={att.url}
                           alt={att.name}
-                          className="w-full h-40 object-cover rounded-lg bg-slate-100"
+                          className="w-full h-40 object-cover rounded-lg bg-slate-100 dark:bg-slate-700"
                         />
                       ) : (
                         <div className="relative">
@@ -1175,16 +1420,16 @@ export function ComplaintForm({
 
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="text-xs font-medium text-slate-800 truncate flex items-center gap-1.5">
+                          <div className="text-sm font-medium text-slate-800 dark:text-slate-100 truncate flex items-center gap-1.5">
                             {att.kind === 'video' && (
                               <Film
-                                className="w-3.5 h-3.5 text-blue-700 shrink-0"
+                                className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0"
                                 aria-hidden="true"
                               />
                             )}
                             <span className="truncate">{att.name}</span>
                           </div>
-                          <div className="text-[11px] text-slate-500 tabular-nums">
+                          <div className="text-sm text-slate-600 dark:text-slate-300 tabular-nums">
                             {formatFileSize(att.sizeBytes)}
                             {att.durationSeconds
                               ? ` · ${att.durationSeconds} detik`
@@ -1196,9 +1441,9 @@ export function ComplaintForm({
                           type="button"
                           onClick={() => handleRemoveAttachment(att.id)}
                           aria-label={`Hapus ${att.name}`}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-sm font-semibold text-rose-800 dark:text-rose-200 bg-rose-50 dark:bg-rose-950/70 border border-rose-300 dark:border-rose-700 hover:bg-rose-100 dark:hover:bg-rose-900/70 rounded-lg transition-colors whitespace-nowrap shrink-0"
                         >
-                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          <Trash2 className="w-4 h-4" aria-hidden="true" />
                           <span>Hapus</span>
                         </button>
                       </div>
@@ -1210,7 +1455,7 @@ export function ComplaintForm({
           </div>
 
           {/* Pernyataan Kebenaran Informasi */}
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2">
+          <div className="bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-700 rounded-xl p-4 space-y-2">
             <label
               htmlFor="truthConfirmed"
               className="flex items-start gap-3 cursor-pointer"
@@ -1228,22 +1473,22 @@ export function ComplaintForm({
                     }));
                   }
                 }}
-                className="mt-1 w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600 shrink-0"
+                className="mt-1 w-4 h-4 rounded border-slate-400 dark:border-slate-500 text-blue-600 focus:ring-blue-600 shrink-0"
               />
               <span className="space-y-1">
-                <span className="block text-sm font-semibold text-slate-900">
+                <span className="block text-sm font-semibold text-slate-900 dark:text-slate-100">
                   Saya menyatakan informasi ini benar{' '}
-                  <span className="text-rose-600">*</span>
+                  <span className="text-rose-700 dark:text-rose-400">*</span>
                 </span>
-                <span className="block text-xs text-slate-600 leading-relaxed">
+                <span className="block text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
                   Mohon pastikan keterangan, lokasi, dan bukti yang Anda kirim sesuai kejadian sebenarnya agar tim Humas dapat menindaklanjuti dengan tepat.
                 </span>
               </span>
             </label>
             {errors.truthConfirmed && (
-              <p className="pl-7 text-xs text-rose-600 flex items-start gap-1">
+              <p className="pl-7 text-sm font-medium text-rose-700 dark:text-rose-300 flex items-start gap-1.5">
                 <AlertCircle
-                  className="w-3.5 h-3.5 mt-0.5 shrink-0"
+                  className="w-4 h-4 mt-0.5 shrink-0"
                   aria-hidden="true"
                 />
                 <span>{errors.truthConfirmed}</span>
@@ -1254,31 +1499,31 @@ export function ComplaintForm({
           {hasAttemptedReview && hasValidationErrors && (
             <div
               role="alert"
-              className="text-xs text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-3.5 py-2.5"
+              className="text-sm font-medium text-rose-900 dark:text-rose-200 bg-rose-50 dark:bg-rose-950/70 border border-rose-300 dark:border-rose-700 rounded-lg px-4 py-3"
             >
               Masih ada kolom wajib bertanda <strong>*</strong> atau pernyataan yang belum lengkap. Mohon periksa pesan di bawah kolom terkait.
             </div>
           )}
 
           {/* Actions */}
-          <div className="pt-4 border-t border-slate-100 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3">
-            <p className="text-xs text-slate-500">
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-700 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-sm text-slate-600 dark:text-slate-300">
               Anda akan melihat ringkasan isian terlebih dahulu sebelum aduan dikirim.
             </p>
             <div className="flex flex-col-reverse sm:flex-row sm:items-center gap-3">
               <button
                 type="button"
                 onClick={resetForm}
-                className="px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
+                className="px-4 py-2.5 text-sm font-semibold text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap"
               >
                 Bersihkan Isian
               </button>
               <button
                 type="submit"
                 disabled={isDailyLimitReached}
-                className="px-6 py-2.5 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap"
+                className="px-6 py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap"
               >
-                Periksa Ringkasan
+                Lanjut &amp; Cek Ulang
               </button>
             </div>
           </div>

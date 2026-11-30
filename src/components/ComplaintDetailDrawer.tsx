@@ -8,8 +8,10 @@ import {
   HelpCircle,
   History,
   MapPin,
+  MessageSquareText,
   Phone,
   Send,
+  Shield,
   ShieldCheck,
   Star,
   Trash2,
@@ -26,7 +28,9 @@ import {
   ValidationState,
   VerificationChecklist,
   findSimilarComplaints,
+  formatContactForDisplay,
   formatIndonesianDateTime,
+  formatReporterDisplayName,
 } from '../types/complaint';
 import {
   CategoryIcon,
@@ -39,6 +43,8 @@ import { ComplaintLocationPreview } from './ComplaintLocationPreview';
 interface ComplaintDetailDrawerProps {
   complaint: Complaint | null;
   allComplaints: Complaint[];
+  isStaffMode: boolean;
+  onToggleStaffMode: () => void;
   initialIntent?: 'tidak_valid' | null;
   onClearIntent?: () => void;
   onJumpToComplaint?: (id: string) => void;
@@ -87,9 +93,31 @@ function deriveFallbackStatusHistory(complaint: Complaint): StatusChangeEntry[] 
   }));
 }
 
+function formatHistoryActor(
+  actor: string,
+  complaint: Complaint,
+  isStaffMode: boolean
+): string {
+  if (isStaffMode) return actor;
+  const trimmedName = complaint.reporterName.trim();
+  const masked = formatReporterDisplayName(complaint.reporterName, {
+    isStaffMode: false,
+    isAnonymous: complaint.isAnonymous,
+  });
+  if (actor.includes('(Pelapor)')) {
+    return `${masked} (Pelapor)`;
+  }
+  if (trimmedName && actor.toLowerCase() === trimmedName.toLowerCase()) {
+    return masked;
+  }
+  return actor;
+}
+
 export function ComplaintDetailDrawer({
   complaint,
   allComplaints,
+  isStaffMode,
+  onToggleStaffMode,
   initialIntent = null,
   onClearIntent,
   onJumpToComplaint,
@@ -157,13 +185,13 @@ export function ComplaintDetailDrawer({
   }, [complaint?.id, initialIntent]);
 
   useEffect(() => {
-    if (showInvalidReasonForm) {
+    if (showInvalidReasonForm && isStaffMode) {
       const timer = window.setTimeout(() => {
         invalidReasonInputRef.current?.focus();
       }, 60);
       return () => window.clearTimeout(timer);
     }
-  }, [showInvalidReasonForm]);
+  }, [showInvalidReasonForm, isStaffMode]);
 
   useEffect(() => {
     if (!complaint) return;
@@ -289,18 +317,18 @@ export function ComplaintDetailDrawer({
     >
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-slate-900/35 backdrop-blur-[1px] transition-opacity"
+        className="fixed inset-0 bg-slate-950/55 backdrop-blur-[1px] transition-opacity"
         onClick={onClose}
         aria-hidden="true"
       />
 
       {/* Drawer Panel */}
-      <div className="relative z-10 w-full max-w-xl bg-white h-full border-l border-slate-200 flex flex-col shadow-xl">
+      <div className="relative z-10 w-full max-w-xl bg-white dark:bg-slate-900 h-full border-l border-slate-300 dark:border-slate-700 flex flex-col shadow-xl">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4 shrink-0">
+        <div className="px-5 sm:px-6 py-4 border-b border-slate-300 dark:border-slate-700 flex items-center justify-between gap-4 shrink-0">
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-500">
-              <span className="font-mono font-semibold text-slate-800">
+            <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+              <span className="font-bold text-slate-900 dark:text-slate-100 tabular-nums">
                 {complaint.ticketCode}
               </span>
               <span aria-hidden="true">·</span>
@@ -313,7 +341,7 @@ export function ComplaintDetailDrawer({
             </div>
             <h2
               id="drawer-title"
-              className="mt-1 text-base font-bold text-slate-900 truncate"
+              className="mt-1 text-base font-bold text-slate-900 dark:text-slate-100 truncate"
             >
               Detail &amp; Alur Penanganan Keluhan
             </h2>
@@ -322,31 +350,64 @@ export function ComplaintDetailDrawer({
             type="button"
             onClick={onClose}
             aria-label="Tutup detail keluhan"
-            className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
+            className="p-2 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
-          {/* Peringatan Kemungkinan Duplikat */}
-          {similarComplaints.length > 0 && (
+        <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6">
+          {/* Saklar Mode Tampilan: Warga (Publik) vs Petugas / Admin */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700">
+            <div className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-200">
+              <Shield
+                className={`w-4 h-4 shrink-0 ${
+                  isStaffMode
+                    ? 'text-blue-700 dark:text-blue-400'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+                aria-hidden="true"
+              />
+              <span>
+                {isStaffMode
+                  ? 'Mode Petugas aktif (aksi verifikasi & tanggapan ditampilkan).'
+                  : 'Tampilan Warga (aksi petugas & data pribadi disembunyikan).'}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={onToggleStaffMode}
+              className={`inline-flex items-center gap-2 px-3.5 py-1.5 text-sm font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                isStaffMode
+                  ? 'bg-blue-600 text-white border-blue-600 hover:bg-blue-700'
+                  : 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              <span>
+                {isStaffMode ? 'Keluar dari Mode Petugas' : 'Masuk Petugas'}
+              </span>
+            </button>
+          </div>
+
+          {/* Peringatan Kemungkinan Duplikat (Khusus Mode Petugas / Admin) */}
+          {isStaffMode && similarComplaints.length > 0 && (
             <div
               role="alert"
-              className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-2"
+              className="bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-700 rounded-xl p-4 space-y-2"
             >
               <div className="flex items-start gap-2.5">
                 <AlertTriangle
-                  className="w-4 h-4 text-amber-700 mt-0.5 shrink-0"
+                  className="w-4 h-4 text-amber-800 dark:text-amber-300 mt-0.5 shrink-0"
                   aria-hidden="true"
                 />
                 <div className="space-y-1 min-w-0">
-                  <p className="text-sm font-semibold text-amber-950">
+                  <p className="text-sm font-semibold text-amber-950 dark:text-amber-100">
                     Mungkin sama dengan keluhan{' '}
                     {similarComplaints.map((s) => s.ticketCode).join(', ')}
                   </p>
-                  <p className="text-xs text-amber-900 leading-relaxed">
+                  <p className="text-sm text-amber-900 dark:text-amber-200 leading-relaxed">
                     Ditemukan laporan lain dengan kategori dan lokasi yang mirip. Mohon periksa agar tidak terjadi penanganan ganda.
                   </p>
                   {onJumpToComplaint && (
@@ -356,7 +417,7 @@ export function ComplaintDetailDrawer({
                           key={sim.id}
                           type="button"
                           onClick={() => onJumpToComplaint(sim.id)}
-                          className="text-xs font-semibold text-amber-950 bg-white border border-amber-300 hover:bg-amber-100 rounded-lg px-2.5 py-1 transition-colors"
+                          className="text-sm font-semibold text-amber-950 dark:text-amber-100 bg-white dark:bg-slate-900 border border-amber-400 dark:border-amber-600 hover:bg-amber-100 dark:hover:bg-amber-900/60 rounded-lg px-3 py-1 transition-colors"
                         >
                           Lihat {sim.ticketCode}
                         </button>
@@ -370,58 +431,70 @@ export function ComplaintDetailDrawer({
 
           {/* Complaint Title & Body */}
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-700">
-              <CategoryIcon category={complaint.category} className="w-3.5 h-3.5 shrink-0" />
+            <div className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-700 dark:text-blue-400">
+              <CategoryIcon
+                category={complaint.category}
+                className="w-4 h-4 shrink-0"
+              />
               <span>{complaint.category}</span>
             </div>
-            <h3 className="text-lg font-bold text-slate-900 leading-snug">
+            <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100 leading-snug">
               {complaint.title}
             </h3>
-            <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">
+            <p className="text-base text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-line">
               {complaint.description}
             </p>
           </div>
 
           {/* Structured Metadata */}
-          <div className="border-t border-b border-slate-200 py-4 grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-sm">
+          <div className="border-t border-b border-slate-300 dark:border-slate-700 py-4 grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-sm">
             <div className="flex items-start gap-2.5">
               <User
-                className="w-4 h-4 text-slate-400 mt-0.5 shrink-0"
+                className="w-4 h-4 text-slate-600 dark:text-slate-400 mt-0.5 shrink-0"
                 aria-hidden="true"
               />
               <div className="min-w-0">
-                <div className="text-xs text-slate-500">Pelapor</div>
-                <div className="font-medium text-slate-900 truncate">
-                  {complaint.reporterName}
+                <div className="text-sm font-medium text-slate-600 dark:text-slate-400">
+                  Pelapor
+                </div>
+                <div className="font-semibold text-slate-900 dark:text-slate-100 break-words">
+                  {formatReporterDisplayName(complaint.reporterName, {
+                    isStaffMode,
+                    isAnonymous: complaint.isAnonymous,
+                  })}
                 </div>
               </div>
             </div>
 
             <div className="flex items-start gap-2.5">
               <Phone
-                className="w-4 h-4 text-slate-400 mt-0.5 shrink-0"
+                className="w-4 h-4 text-slate-600 dark:text-slate-400 mt-0.5 shrink-0"
                 aria-hidden="true"
               />
               <div className="min-w-0">
-                <div className="text-xs text-slate-500">Kontak Pelapor</div>
-                <div className="font-medium text-slate-900 truncate">
-                  {complaint.reporterContact}
+                <div className="text-sm font-medium text-slate-600 dark:text-slate-400">
+                  Kontak Pelapor
+                </div>
+                <div className="font-semibold text-slate-900 dark:text-slate-100 break-words">
+                  {formatContactForDisplay(complaint, isStaffMode)}
                 </div>
               </div>
             </div>
 
             <div className="flex items-start gap-2.5">
               <MapPin
-                className="w-4 h-4 text-slate-400 mt-0.5 shrink-0"
+                className="w-4 h-4 text-slate-600 dark:text-slate-400 mt-0.5 shrink-0"
                 aria-hidden="true"
               />
               <div className="min-w-0">
-                <div className="text-xs text-slate-500">Lokasi Kejadian</div>
-                <div className="font-medium text-slate-900">
+                <div className="text-sm font-medium text-slate-600 dark:text-slate-400">
+                  Lokasi Kejadian
+                </div>
+                <div className="font-semibold text-slate-900 dark:text-slate-100">
                   {complaint.location}
                 </div>
                 {complaint.nearestLandmark && (
-                  <div className="mt-0.5 text-xs text-slate-600">
+                  <div className="mt-0.5 text-sm text-slate-600 dark:text-slate-300">
                     Patokan: {complaint.nearestLandmark}
                   </div>
                 )}
@@ -430,12 +503,14 @@ export function ComplaintDetailDrawer({
 
             <div className="flex items-start gap-2.5">
               <Calendar
-                className="w-4 h-4 text-slate-400 mt-0.5 shrink-0"
+                className="w-4 h-4 text-slate-600 dark:text-slate-400 mt-0.5 shrink-0"
                 aria-hidden="true"
               />
               <div className="tabular-nums">
-                <div className="text-xs text-slate-500">Waktu Masuk</div>
-                <div className="font-medium text-slate-900">
+                <div className="text-sm font-medium text-slate-600 dark:text-slate-400">
+                  Waktu Masuk
+                </div>
+                <div className="font-semibold text-slate-900 dark:text-slate-100">
                   {formatIndonesianDateTime(complaint.createdAt)}
                 </div>
               </div>
@@ -455,20 +530,20 @@ export function ComplaintDetailDrawer({
               aria-label="Lampiran bukti pelapor"
               className="space-y-2.5"
             >
-              <div className="text-xs font-semibold text-slate-700">
+              <div className="text-sm font-semibold text-slate-800 dark:text-slate-200">
                 Lampiran Bukti ({complaint.attachments.length})
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {complaint.attachments.map((att) => (
                   <div
                     key={att.id}
-                    className="border border-slate-200 rounded-xl p-2.5 bg-slate-50/70 space-y-1.5"
+                    className="border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 bg-slate-50 dark:bg-slate-800/70 space-y-1.5"
                   >
                     {att.kind === 'image' ? (
                       <img
                         src={att.url}
                         alt={att.name}
-                        className="w-full h-40 object-cover rounded-lg bg-slate-100"
+                        className="w-full h-40 object-cover rounded-lg bg-slate-100 dark:bg-slate-900"
                       />
                     ) : (
                       <video
@@ -477,7 +552,7 @@ export function ComplaintDetailDrawer({
                         className="w-full h-40 rounded-lg bg-slate-900"
                       />
                     )}
-                    <div className="text-[11px] text-slate-600 truncate tabular-nums">
+                    <div className="text-sm text-slate-700 dark:text-slate-300 truncate tabular-nums">
                       {att.name}
                       {att.durationSeconds
                         ? ` · ${att.durationSeconds} detik`
@@ -489,26 +564,128 @@ export function ComplaintDetailDrawer({
             </section>
           )}
 
-          {/* Tahap Verifikasi: Daftar Periksa Staf + Valid / Tidak valid / Minta informasi tambahan */}
-          {isVerificationPhase && (
+          {/* Informasi Status Untuk Warga Saat Bukan Mode Petugas */}
+          {!isStaffMode && isTidakValid && complaint.invalidReason && (
+            <section className="bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-700 rounded-xl p-4 space-y-1.5">
+              <h4 className="text-sm font-semibold text-rose-900 dark:text-rose-200">
+                Catatan Verifikasi
+              </h4>
+              <p className="text-sm text-rose-900 dark:text-rose-200 leading-relaxed">
+                <span className="font-semibold">Alasan tidak valid: </span>
+                {complaint.invalidReason}
+              </p>
+            </section>
+          )}
+
+          {!isStaffMode &&
+            !isVerificationPhase &&
+            (complaint.complaintKind || complaint.assignedDivision) && (
+              <section className="bg-slate-50 dark:bg-slate-800/60 border border-slate-300 dark:border-slate-700 rounded-xl p-4 space-y-2">
+                <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Unit Penanganan Terkait
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                  {complaint.complaintKind && (
+                    <div>
+                      <div className="text-slate-600 dark:text-slate-400">
+                        Jenis Keluhan
+                      </div>
+                      <div className="mt-0.5 font-semibold text-slate-900 dark:text-slate-100">
+                        {complaint.complaintKind}
+                      </div>
+                    </div>
+                  )}
+                  {complaint.assignedDivision && (
+                    <div>
+                      <div className="text-slate-600 dark:text-slate-400">
+                        Divisi Terkait
+                      </div>
+                      <div className="mt-0.5 font-semibold text-slate-900 dark:text-slate-100">
+                        {complaint.assignedDivision}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+
+          {!isStaffMode && complaint.officerNote && (
+            <section className="bg-blue-50 dark:bg-blue-950/40 border border-blue-300 dark:border-blue-800 rounded-xl p-4 space-y-1.5">
+              <div className="flex items-center gap-2 text-sm font-semibold text-blue-950 dark:text-blue-200">
+                <MessageSquareText className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Tanggapan Resmi Petugas Humas</span>
+              </div>
+              <p className="text-sm text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-line">
+                {complaint.officerNote}
+              </p>
+            </section>
+          )}
+
+          {/* Kolom Balasan Pelapor saat Butuh Informasi Tambahan (Tampil di Tampilan Warga maupun Mode Petugas) */}
+          {!isStaffMode && isVerificationPhase && isInfoRequested && (
+            <section
+              aria-label="Balasan pelapor"
+              className="bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 rounded-xl p-4 space-y-3"
+            >
+              <p className="text-sm text-amber-950 dark:text-amber-200 leading-relaxed">
+                Status keluhan saat ini: <strong>Butuh informasi tambahan</strong>. Silakan lengkapi informasi di bawah ini agar laporan dapat kembali diperiksa.
+              </p>
+              <div className="space-y-2">
+                <label
+                  htmlFor="additional-data-input-public"
+                  className="block text-sm font-semibold text-slate-900 dark:text-slate-100"
+                >
+                  Kolom Balasan Pelapor (Informasi Tambahan)
+                </label>
+                <textarea
+                  id="additional-data-input-public"
+                  rows={3}
+                  value={additionalDataText}
+                  onChange={(e) => {
+                    setAdditionalDataText(e.target.value);
+                    if (additionalDataError) setAdditionalDataError(null);
+                  }}
+                  placeholder="Tulis detail tambahan atau patokan lokasi..."
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20"
+                />
+                {additionalDataError && (
+                  <p className="text-sm font-medium text-rose-700 dark:text-rose-300">
+                    {additionalDataError}
+                  </p>
+                )}
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handleSubmitAdditionalData}
+                    className="px-4 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors duration-200"
+                  >
+                    Kirim Balasan &amp; Kembali ke Diverifikasi
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* Tahap Verifikasi: Daftar Periksa Staf + Valid / Tidak valid / Minta informasi tambahan (Khusus Mode Petugas / Admin) */}
+          {isStaffMode && isVerificationPhase && (
             <section
               aria-label="Verifikasi keluhan"
-              className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-4"
+              className="bg-slate-50 dark:bg-slate-800/60 border border-slate-300 dark:border-slate-700 rounded-xl p-4 space-y-4"
             >
               <div>
-                <h4 className="text-sm font-semibold text-slate-900">
+                <h4 className="text-base font-semibold text-slate-900 dark:text-slate-100">
                   Tahap Diverifikasi
                 </h4>
-                <p className="mt-0.5 text-xs text-slate-600">
+                <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-300">
                   Periksa kelengkapan laporan di bawah ini sebelum menyatakan keluhan valid, tidak valid, atau meminta informasi tambahan.
                 </p>
               </div>
 
               {/* Daftar Periksa Verifikasi Staf */}
-              <div className="bg-white border border-slate-200 rounded-lg p-3.5 space-y-2.5">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+              <div className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-3.5 space-y-2.5">
+                <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
                   <CheckSquare
-                    className="w-4 h-4 text-blue-700 shrink-0"
+                    className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0"
                     aria-hidden="true"
                   />
                   <span>Daftar Periksa Verifikasi Staf</span>
@@ -517,21 +694,22 @@ export function ComplaintDetailDrawer({
                   {CHECKLIST_ITEMS.map((item) => (
                     <label
                       key={item.key}
-                      className="flex items-center gap-2.5 text-xs text-slate-800 cursor-pointer py-1"
+                      className="flex items-center gap-2.5 text-sm text-slate-800 dark:text-slate-200 cursor-pointer py-1"
                     >
                       <input
                         type="checkbox"
                         checked={checklist[item.key]}
                         onChange={() => handleToggleChecklistItem(item.key)}
-                        className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600 shrink-0"
+                        className="w-4 h-4 rounded border-slate-400 dark:border-slate-500 text-blue-600 focus:ring-blue-600 shrink-0"
                       />
                       <span>{item.label}</span>
                     </label>
                   ))}
                 </div>
                 {!allChecklistChecked && !isValidSelected && (
-                  <p className="text-[11px] text-slate-500">
-                    Centang keempat daftar periksa di atas untuk mengaktifkan tombol <strong>Valid</strong>.
+                  <p className="text-sm text-slate-600 dark:text-slate-300">
+                    Centang keempat daftar periksa di atas untuk mengaktifkan tombol{' '}
+                    <strong>Valid</strong>.
                   </p>
                 )}
               </div>
@@ -541,12 +719,12 @@ export function ComplaintDetailDrawer({
                   type="button"
                   onClick={handleClickValid}
                   disabled={!allChecklistChecked && !isValidSelected}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap ${
                     isValidSelected
-                      ? 'bg-blue-700 text-white'
+                      ? 'bg-blue-600 text-white'
                       : allChecklistChecked
-                        ? 'bg-white text-blue-700 border border-blue-200 hover:bg-blue-50'
-                        : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                        ? 'bg-white dark:bg-slate-900 text-blue-800 dark:text-blue-200 border border-blue-400 dark:border-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/60'
+                        : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-300 dark:border-slate-700 cursor-not-allowed'
                   }`}
                 >
                   <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -556,10 +734,10 @@ export function ComplaintDetailDrawer({
                 <button
                   type="button"
                   onClick={handleClickTidakValid}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap ${
                     isTidakValid || showInvalidReasonForm
                       ? 'bg-rose-600 text-white'
-                      : 'bg-white text-rose-700 border border-rose-200 hover:bg-rose-50'
+                      : 'bg-white dark:bg-slate-900 text-rose-800 dark:text-rose-200 border border-rose-300 dark:border-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/60'
                   }`}
                 >
                   <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -569,10 +747,10 @@ export function ComplaintDetailDrawer({
                 <button
                   type="button"
                   onClick={handleClickRequestInfo}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap ${
                     isInfoRequested
                       ? 'bg-amber-600 text-white'
-                      : 'bg-white text-amber-800 border border-amber-200 hover:bg-amber-50'
+                      : 'bg-white dark:bg-slate-900 text-amber-900 dark:text-amber-200 border border-amber-400 dark:border-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/60'
                   }`}
                 >
                   <HelpCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -582,12 +760,13 @@ export function ComplaintDetailDrawer({
 
               {/* Form Alasan Wajib Saat Memilih Tidak Valid */}
               {showInvalidReasonForm && (
-                <div className="pt-3 border-t border-slate-200 space-y-2.5">
+                <div className="pt-3 border-t border-slate-300 dark:border-slate-700 space-y-2.5">
                   <label
                     htmlFor="invalid-reason-input"
-                    className="block text-xs font-semibold text-rose-900"
+                    className="block text-sm font-semibold text-rose-900 dark:text-rose-200"
                   >
-                    Alasan Singkat Tidak Valid <span className="text-rose-600">*</span>
+                    Alasan Singkat Tidak Valid{' '}
+                    <span className="text-rose-700 dark:text-rose-400">*</span>
                   </label>
                   <textarea
                     ref={invalidReasonInputRef}
@@ -598,15 +777,17 @@ export function ComplaintDetailDrawer({
                       setInvalidReasonInput(e.target.value);
                       if (invalidReasonError) setInvalidReasonError(null);
                     }}
-                    placeholder="Contoh: Lokasi belum menyebutkan nama jalan/patokan, atau foto bukti belum jelas."
-                    className={`w-full px-3 py-2 text-sm rounded-lg border bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
+                    placeholder="Tulis alasan singkat..."
+                    className={`w-full px-3 py-2 text-sm rounded-lg border bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
                       invalidReasonError
-                        ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/15'
-                        : 'border-slate-200 focus:border-rose-500 focus:ring-rose-500/15'
+                        ? 'border-rose-500 focus:border-rose-500 focus:ring-rose-500/20'
+                        : 'border-slate-300 dark:border-slate-600 focus:border-rose-500 focus:ring-rose-500/20'
                     }`}
                   />
                   {invalidReasonError && (
-                    <p className="text-xs text-rose-600">{invalidReasonError}</p>
+                    <p className="text-sm font-medium text-rose-700 dark:text-rose-300">
+                      {invalidReasonError}
+                    </p>
                   )}
                   <div className="flex items-center justify-end gap-2">
                     <button
@@ -616,14 +797,14 @@ export function ComplaintDetailDrawer({
                         setInvalidReasonError(null);
                         onClearIntent?.();
                       }}
-                      className="px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900"
+                      className="px-3 py-1.5 text-sm font-medium text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
                     >
                       Batal
                     </button>
                     <button
                       type="button"
                       onClick={handleConfirmTidakValid}
-                      className="px-3.5 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition-colors whitespace-nowrap"
+                      className="px-3.5 py-2 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition-colors whitespace-nowrap"
                     >
                       Simpan Status Tidak Valid
                     </button>
@@ -633,12 +814,12 @@ export function ComplaintDetailDrawer({
 
               {/* Jika Valid: tampilkan pilihan Jenis Keluhan & Divisi Terkait */}
               {isValidSelected && (
-                <div className="pt-3 border-t border-slate-200 space-y-3">
+                <div className="pt-3 border-t border-slate-300 dark:border-slate-700 space-y-3">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label
                         htmlFor="drawer-kind"
-                        className="block text-xs font-semibold text-slate-700 mb-1"
+                        className="block text-sm font-semibold text-slate-800 dark:text-slate-200 mb-1"
                       >
                         Jenis Keluhan
                       </label>
@@ -648,7 +829,7 @@ export function ComplaintDetailDrawer({
                         onChange={(e) =>
                           setSelectedKind(e.target.value as ComplaintKind)
                         }
-                        className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
+                        className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-600 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20"
                       >
                         {COMPLAINT_KINDS.map((kind) => (
                           <option key={kind} value={kind}>
@@ -661,7 +842,7 @@ export function ComplaintDetailDrawer({
                     <div>
                       <label
                         htmlFor="drawer-division"
-                        className="block text-xs font-semibold text-slate-700 mb-1"
+                        className="block text-sm font-semibold text-slate-800 dark:text-slate-200 mb-1"
                       >
                         Divisi Terkait
                       </label>
@@ -671,7 +852,7 @@ export function ComplaintDetailDrawer({
                         onChange={(e) =>
                           setSelectedDivision(e.target.value as RelatedDivision)
                         }
-                        className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
+                        className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-600 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20"
                       >
                         {RELATED_DIVISIONS.map((div) => (
                           <option key={div} value={div}>
@@ -686,7 +867,7 @@ export function ComplaintDetailDrawer({
                     <button
                       type="button"
                       onClick={handleSubmitClassification}
-                      className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap"
+                      className="px-4 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap"
                     >
                       Tetapkan &amp; Proses Keluhan
                     </button>
@@ -696,20 +877,20 @@ export function ComplaintDetailDrawer({
 
               {/* Jika Tidak valid: tampilkan alasan tercatat & tombol Minta informasi tambahan */}
               {isTidakValid && !showInvalidReasonForm && (
-                <div className="pt-3 border-t border-slate-200 space-y-2.5">
+                <div className="pt-3 border-t border-slate-300 dark:border-slate-700 space-y-2.5">
                   {complaint.invalidReason && (
-                    <div className="bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 text-xs text-rose-900">
+                    <div className="bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-700 rounded-lg px-3 py-2 text-sm text-rose-950 dark:text-rose-200">
                       <span className="font-semibold">Alasan tidak valid: </span>
                       <span>{complaint.invalidReason}</span>
                     </div>
                   )}
-                  <p className="text-xs text-rose-800 leading-relaxed">
+                  <p className="text-sm text-rose-900 dark:text-rose-200 leading-relaxed">
                     Keluhan ditandai <strong>Tidak valid</strong> atau datanya belum lengkap. Tekan tombol <strong>Minta informasi tambahan</strong> agar status kembali ke tahap Diverifikasi sampai pelapor melengkapi data.
                   </p>
                   <button
                     type="button"
                     onClick={handleClickRequestInfo}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-900 bg-amber-100 hover:bg-amber-200 rounded-lg transition-colors whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-amber-950 dark:text-amber-100 bg-amber-100 dark:bg-amber-900/60 border border-amber-300 dark:border-amber-700 hover:bg-amber-200 dark:hover:bg-amber-900 rounded-lg transition-colors whitespace-nowrap"
                   >
                     <HelpCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
                     <span>Minta informasi tambahan</span>
@@ -719,14 +900,14 @@ export function ComplaintDetailDrawer({
 
               {/* Jika Minta informasi tambahan ditekan: status menjadi Butuh informasi tambahan & muncul kolom balasan pelapor */}
               {isInfoRequested && (
-                <div className="pt-3 border-t border-slate-200 space-y-3">
-                  <p className="text-xs text-amber-900 leading-relaxed">
+                <div className="pt-3 border-t border-slate-300 dark:border-slate-700 space-y-3">
+                  <p className="text-sm text-amber-950 dark:text-amber-200 leading-relaxed">
                     Status keluhan saat ini: <strong>Butuh informasi tambahan</strong>. Setelah pelapor mengirim balasan di bawah ini, status akan kembali ke tahap <strong>Diverifikasi</strong>.
                   </p>
                   <div className="space-y-2">
                     <label
                       htmlFor="additional-data-input"
-                      className="block text-xs font-semibold text-slate-800"
+                      className="block text-sm font-semibold text-slate-900 dark:text-slate-100"
                     >
                       Kolom Balasan Pelapor (Informasi Tambahan)
                     </label>
@@ -738,11 +919,11 @@ export function ComplaintDetailDrawer({
                         setAdditionalDataText(e.target.value);
                         if (additionalDataError) setAdditionalDataError(null);
                       }}
-                      placeholder="Contoh: Patokan di seberang minimarket RT 03, jalan berlubang sejak hujan minggu lalu..."
-                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
+                      placeholder="Tulis detail tambahan atau patokan lokasi..."
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20"
                     />
                     {additionalDataError && (
-                      <p className="text-xs text-rose-600">
+                      <p className="text-sm font-medium text-rose-700 dark:text-rose-300">
                         {additionalDataError}
                       </p>
                     )}
@@ -750,7 +931,7 @@ export function ComplaintDetailDrawer({
                       <button
                         type="button"
                         onClick={handleSubmitAdditionalData}
-                        className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors duration-200"
+                        className="px-4 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors duration-200"
                       >
                         Kirim Balasan &amp; Kembali ke Diverifikasi
                       </button>
@@ -761,21 +942,21 @@ export function ComplaintDetailDrawer({
             </section>
           )}
 
-          {/* Koordinasi Divisi Terkait (saat Diproses / Selesai) */}
-          {!isVerificationPhase && (
-            <section className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+          {/* Koordinasi Divisi Terkait (Khusus Mode Petugas / Admin saat Diproses / Selesai) */}
+          {isStaffMode && !isVerificationPhase && (
+            <section className="bg-slate-50 dark:bg-slate-800/60 border border-slate-300 dark:border-slate-700 rounded-xl p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h4 className="text-sm font-semibold text-slate-900">
+                <h4 className="text-base font-semibold text-slate-900 dark:text-slate-100">
                   Jenis Keluhan &amp; Divisi Terkait
                 </h4>
                 {complaint.currentFlowStep === 3 && (
                   <button
                     type="button"
                     onClick={() => onAdvanceToDrafting(complaint.id)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-100 hover:bg-blue-200 rounded-lg transition-colors whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-semibold text-blue-900 dark:text-blue-100 bg-blue-100 dark:bg-blue-900/60 border border-blue-300 dark:border-blue-700 hover:bg-blue-200 dark:hover:bg-blue-900 rounded-lg transition-colors whitespace-nowrap"
                   >
                     <span>Selesai Koordinasi &amp; Susun Tanggapan</span>
-                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
                   </button>
                 )}
               </div>
@@ -784,7 +965,7 @@ export function ComplaintDetailDrawer({
                 <div>
                   <label
                     htmlFor="drawer-kind-active"
-                    className="block text-xs font-medium text-slate-600 mb-1"
+                    className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1"
                   >
                     Jenis Keluhan
                   </label>
@@ -800,7 +981,7 @@ export function ComplaintDetailDrawer({
                         selectedDivision
                       );
                     }}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-blue-600"
+                    className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-600 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-600"
                   >
                     {COMPLAINT_KINDS.map((kind) => (
                       <option key={kind} value={kind}>
@@ -813,7 +994,7 @@ export function ComplaintDetailDrawer({
                 <div>
                   <label
                     htmlFor="drawer-division-active"
-                    className="block text-xs font-medium text-slate-600 mb-1"
+                    className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1"
                   >
                     Divisi Terkait
                   </label>
@@ -825,7 +1006,7 @@ export function ComplaintDetailDrawer({
                       setSelectedDivision(nextDiv);
                       onAssignAndProcess(complaint.id, selectedKind, nextDiv);
                     }}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-blue-600"
+                    className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-600 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-600"
                   >
                     {RELATED_DIVISIONS.map((div) => (
                       <option key={div} value={div}>
@@ -838,62 +1019,66 @@ export function ComplaintDetailDrawer({
             </section>
           )}
 
-          {/* Kolom Tanggapan & Tombol Kirim tanggapan */}
-          <section className="space-y-2.5">
-            <label
-              htmlFor="tanggapan-textarea"
-              className="block text-sm font-semibold text-slate-900"
-            >
-              {isInfoRequested
-                ? 'Tanggapan / Permintaan Informasi Tambahan'
-                : 'Tanggapan Petugas Humas'}
-            </label>
-            <textarea
-              ref={responseInputRef}
-              id="tanggapan-textarea"
-              rows={3}
-              value={responseText}
-              onChange={(e) => {
-                setResponseText(e.target.value);
-                if (responseError) setResponseError(null);
-              }}
-              placeholder={
-                isInfoRequested
-                  ? 'Tuliskan informasi tambahan yang dibutuhkan dari pelapor (misalnya patokan alamat atau detail kejadian)...'
-                  : 'Susun tanggapan resmi untuk dikirim beserta notifikasi kepada pelapor...'
-              }
-              className={`w-full px-3.5 py-2.5 text-sm rounded-lg border bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 resize-y ${
-                responseError
-                  ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/15'
-                  : 'border-slate-200 focus:border-blue-600 focus:ring-blue-600/15'
-              }`}
-            />
-            {responseError && (
-              <p className="text-xs text-rose-600">{responseError}</p>
-            )}
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={handleSubmitResponse}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap"
+          {/* Kolom Tanggapan & Tombol Kirim tanggapan (Khusus Mode Petugas / Admin) */}
+          {isStaffMode && (
+            <section className="space-y-2.5">
+              <label
+                htmlFor="tanggapan-textarea"
+                className="block text-sm font-semibold text-slate-900 dark:text-slate-100"
               >
-                <Send className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>Kirim tanggapan</span>
-              </button>
-            </div>
-          </section>
+                {isInfoRequested
+                  ? 'Tanggapan / Permintaan Informasi Tambahan'
+                  : 'Tanggapan Petugas Humas'}
+              </label>
+              <textarea
+                ref={responseInputRef}
+                id="tanggapan-textarea"
+                rows={3}
+                value={responseText}
+                onChange={(e) => {
+                  setResponseText(e.target.value);
+                  if (responseError) setResponseError(null);
+                }}
+                placeholder={
+                  isInfoRequested
+                    ? 'Tulis informasi tambahan yang dibutuhkan...'
+                    : 'Tulis tanggapan resmi untuk pelapor...'
+                }
+                className={`w-full px-3.5 py-2.5 text-sm rounded-lg border bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 resize-y ${
+                  responseError
+                    ? 'border-rose-500 focus:border-rose-500 focus:ring-rose-500/20'
+                    : 'border-slate-300 dark:border-slate-600 focus:border-blue-600 focus:ring-blue-600/20'
+                }`}
+              />
+              {responseError && (
+                <p className="text-sm font-medium text-rose-700 dark:text-rose-300">
+                  {responseError}
+                </p>
+              )}
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleSubmitResponse}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap"
+                >
+                  <Send className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Kirim tanggapan</span>
+                </button>
+              </div>
+            </section>
+          )}
 
           {/* Penilaian Pelapor (muncul setelah tanggapan dikirim, mengisi tahap Evaluasi layanan) */}
           {canRate && (
             <section
               aria-label="Penilaian pelapor"
-              className="bg-blue-50/50 border border-blue-200 rounded-xl p-4 space-y-3.5"
+              className="bg-blue-50/70 dark:bg-blue-950/35 border border-blue-300 dark:border-blue-800 rounded-xl p-4 space-y-3.5"
             >
               <div>
-                <h4 className="text-sm font-semibold text-slate-900">
+                <h4 className="text-base font-semibold text-slate-900 dark:text-slate-100">
                   Penilaian Pelapor
                 </h4>
-                <p className="mt-0.5 text-xs text-slate-600">
+                <p className="mt-0.5 text-sm text-slate-700 dark:text-slate-300">
                   {complaint.rating
                     ? 'Terima kasih, penilaian Anda telah tercatat untuk evaluasi layanan.'
                     : 'Tanggapan telah dikirim. Silakan beri nilai kepuasan 1 sampai 5 bintang dan komentar singkat.'}
@@ -901,7 +1086,7 @@ export function ComplaintDetailDrawer({
               </div>
 
               {complaint.rating ? (
-                <div className="bg-white border border-slate-200 rounded-lg p-3.5 space-y-2">
+                <div className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-3.5 space-y-2">
                   <div className="flex items-center gap-1.5">
                     {[1, 2, 3, 4, 5].map((star) => (
                       <Star
@@ -909,22 +1094,22 @@ export function ComplaintDetailDrawer({
                         className={`w-4 h-4 ${
                           star <= complaint.rating!.score
                             ? 'text-amber-500 fill-amber-400'
-                            : 'text-slate-300'
+                            : 'text-slate-400 dark:text-slate-600'
                         }`}
                         aria-hidden="true"
                       />
                     ))}
-                    <span className="ml-1.5 text-xs font-semibold text-slate-800 tabular-nums">
+                    <span className="ml-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
                       {complaint.rating.score} / 5 bintang
                     </span>
                   </div>
                   {complaint.rating.comment && (
-                    <p className="text-xs text-slate-700 leading-relaxed">
+                    <p className="text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
                       “{complaint.rating.comment}”
                     </p>
                   )}
                   {complaint.evaluationSummary && (
-                    <p className="text-xs font-medium text-emerald-700">
+                    <p className="text-sm font-medium text-emerald-800 dark:text-emerald-300">
                       {complaint.evaluationSummary}
                     </p>
                   )}
@@ -940,18 +1125,18 @@ export function ComplaintDetailDrawer({
                         onMouseEnter={() => setHoverScore(star)}
                         onMouseLeave={() => setHoverScore(null)}
                         aria-label={`Beri ${star} bintang`}
-                        className="p-1.5 rounded-lg hover:bg-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                        className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                       >
                         <Star
                           className={`w-6 h-6 transition-colors ${
                             star <= displayStars
                               ? 'text-amber-500 fill-amber-400'
-                              : 'text-slate-300'
+                              : 'text-slate-400 dark:text-slate-600'
                           }`}
                         />
                       </button>
                     ))}
-                    <span className="ml-2 text-xs font-semibold text-slate-700 tabular-nums">
+                    <span className="ml-2 text-sm font-semibold text-slate-800 dark:text-slate-200 tabular-nums">
                       {displayStars} dari 5
                     </span>
                   </div>
@@ -959,7 +1144,7 @@ export function ComplaintDetailDrawer({
                   <div>
                     <label
                       htmlFor="rating-comment-input"
-                      className="block text-xs font-medium text-slate-700 mb-1"
+                      className="block text-sm font-semibold text-slate-800 dark:text-slate-200 mb-1"
                     >
                       Komentar Singkat (opsional)
                     </label>
@@ -968,8 +1153,8 @@ export function ComplaintDetailDrawer({
                       type="text"
                       value={ratingComment}
                       onChange={(e) => setRatingComment(e.target.value)}
-                      placeholder="Contoh: Penanganan cepat dan petugas ramah."
-                      className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600"
+                      placeholder="Contoh: Penanganan cepat"
+                      className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-600 rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:border-blue-600"
                     />
                   </div>
 
@@ -977,7 +1162,7 @@ export function ComplaintDetailDrawer({
                     <button
                       type="button"
                       onClick={handleRatingSubmit}
-                      className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap"
+                      className="px-4 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap"
                     >
                       Kirim Penilaian
                     </button>
@@ -988,8 +1173,8 @@ export function ComplaintDetailDrawer({
           )}
 
           {/* Timeline Vertikal 7 Tahap */}
-          <section className="pt-4 border-t border-slate-200">
-            <h4 className="text-sm font-semibold text-slate-900 mb-4">
+          <section className="pt-4 border-t border-slate-300 dark:border-slate-700">
+            <h4 className="text-base font-semibold text-slate-900 dark:text-slate-100 mb-4">
               Timeline Penanganan Keluhan (7 Tahap)
             </h4>
             <StatusTimeline complaint={complaint} />
@@ -998,34 +1183,37 @@ export function ComplaintDetailDrawer({
           {/* Riwayat Perubahan Status (Siapa, Kapan, Perubahan Apa) */}
           <section
             aria-label="Riwayat perubahan status"
-            className="pt-4 border-t border-slate-200 space-y-3"
+            className="pt-4 border-t border-slate-300 dark:border-slate-700 space-y-3"
           >
             <div className="flex items-center gap-2">
               <History
-                className="w-4 h-4 text-blue-700 shrink-0"
+                className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0"
                 aria-hidden="true"
               />
-              <h4 className="text-sm font-semibold text-slate-900">
+              <h4 className="text-base font-semibold text-slate-900 dark:text-slate-100">
                 Riwayat Perubahan Status
               </h4>
             </div>
 
-            <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl bg-slate-50/50">
+            <div className="divide-y divide-slate-200 dark:divide-slate-700 border border-slate-300 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800/50">
               {statusHistoryEntries.map((entry) => (
-                <div key={entry.id} className="p-3.5 space-y-1 text-xs">
+                <div key={entry.id} className="p-3.5 space-y-1 text-sm">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-semibold text-slate-900">
+                    <span className="font-semibold text-slate-900 dark:text-slate-100">
                       {entry.change}
                     </span>
-                    <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                    <span className="text-sm text-slate-600 dark:text-slate-400 tabular-nums">
                       {formatIndonesianDateTime(entry.timestamp)}
                     </span>
                   </div>
-                  <div className="text-slate-600">
-                    Oleh: <span className="font-medium text-slate-800">{entry.actor}</span>
+                  <div className="text-slate-700 dark:text-slate-300">
+                    Oleh:{' '}
+                    <span className="font-semibold text-slate-900 dark:text-slate-100">
+                      {formatHistoryActor(entry.actor, complaint, isStaffMode)}
+                    </span>
                   </div>
                   {entry.note && (
-                    <p className="text-slate-600 leading-relaxed pt-0.5">
+                    <p className="text-slate-700 dark:text-slate-300 leading-relaxed pt-0.5">
                       {entry.note}
                     </p>
                   )}
@@ -1036,42 +1224,48 @@ export function ComplaintDetailDrawer({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-3 shrink-0">
-          {!confirmDelete ? (
-            <button
-              type="button"
-              onClick={() => setConfirmDelete(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50 rounded-lg transition-colors"
-            >
-              <Trash2 className="w-4 h-4" aria-hidden="true" />
-              <span>Hapus Keluhan</span>
-            </button>
+        <div className="px-5 sm:px-6 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] border-t border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/95 flex items-center justify-between gap-3 shrink-0">
+          {isStaffMode ? (
+            !confirmDelete ? (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-lg transition-colors"
+              >
+                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                <span>Hapus Keluhan</span>
+              </button>
+            ) : (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDelete(complaint.id);
+                    onClose();
+                  }}
+                  className="px-3 py-1.5 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-md transition-colors"
+                >
+                  Ya, Hapus
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  className="px-2.5 py-1.5 text-sm font-medium text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                >
+                  Batal
+                </button>
+              </div>
+            )
           ) : (
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  onDelete(complaint.id);
-                  onClose();
-                }}
-                className="px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-md transition-colors"
-              >
-                Ya, Hapus
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmDelete(false)}
-                className="px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                Batal
-              </button>
-            </div>
+            <span className="text-sm font-medium text-slate-600 dark:text-slate-400 tabular-nums">
+              {complaint.ticketCode}
+            </span>
           )}
 
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg transition-colors"
+            className="px-4 py-2 text-sm font-semibold text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors"
           >
             Tutup
           </button>

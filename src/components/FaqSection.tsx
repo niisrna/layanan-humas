@@ -46,18 +46,18 @@ export function FaqSection() {
   return (
     <div className="space-y-8">
       <div className="max-w-2xl">
-        <div className="text-xs font-semibold text-blue-700 font-mono tabular-nums">
+        <div className="text-sm font-semibold text-blue-700 dark:text-blue-400">
           05 — Pertanyaan Umum
         </div>
-        <h2 className="mt-1.5 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+        <h2 className="mt-1.5 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
           Pertanyaan yang Sering Diajukan
         </h2>
-        <p className="mt-1.5 text-sm sm:text-base text-slate-600">
+        <p className="mt-1.5 text-base text-slate-700 dark:text-slate-300">
           Jawaban singkat untuk hal-hal yang paling sering ditanyakan warga saat melapor.
         </p>
       </div>
 
-      <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-200 max-w-4xl overflow-hidden">
+      <div className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl divide-y divide-slate-200 dark:divide-slate-700 max-w-4xl overflow-hidden">
         {FAQ_ITEMS.map((item, index) => {
           const isOpen = openIndex === index;
           const panelId = `faq-panel-${index}`;
@@ -72,14 +72,16 @@ export function FaqSection() {
                   aria-expanded={isOpen}
                   aria-controls={panelId}
                   onClick={() => toggleItem(index)}
-                  className="w-full px-5 sm:px-6 py-4 sm:py-5 text-left flex items-center justify-between gap-4 hover:bg-slate-50/70 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600"
+                  className="w-full px-5 sm:px-6 py-4 sm:py-5 text-left flex items-center justify-between gap-4 hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600"
                 >
-                  <span className="text-sm sm:text-base font-semibold text-slate-900">
+                  <span className="text-base font-semibold text-slate-900 dark:text-slate-100">
                     {index + 1}. {item.question}
                   </span>
                   <ChevronDown
-                    className={`w-5 h-5 text-slate-500 shrink-0 transition-transform duration-200 ${
-                      isOpen ? 'rotate-180 text-blue-700' : 'rotate-0'
+                    className={`w-5 h-5 shrink-0 transition-transform duration-200 ${
+                      isOpen
+                        ? 'rotate-180 text-blue-700 dark:text-blue-400'
+                        : 'rotate-0 text-slate-600 dark:text-slate-300'
                     }`}
                     aria-hidden="true"
                   />
@@ -110,7 +112,7 @@ export function FaqSection() {
                     }
                     className="overflow-hidden"
                   >
-                    <div className="px-5 sm:px-6 pb-5 pt-0.5 text-sm text-slate-600 leading-relaxed">
+                    <div className="px-5 sm:px-6 pb-5 pt-0.5 text-sm sm:text-base text-slate-700 dark:text-slate-300 leading-relaxed">
                       {item.answer}
                     </div>
                   </motion.div>

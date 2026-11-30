@@ -23,6 +23,7 @@ import {
   Phone,
   Plus,
   RotateCcw,
+  Shield,
   X,
 } from 'lucide-react';
 import {
@@ -43,8 +44,9 @@ import {
   TimelineEvent,
   ValidationState,
   VerificationChecklist,
+  formatReporterDisplayName,
+  getComplaintContactsForLimit,
   isSameLocalDay,
-  normalizeContactKey,
 } from './types/complaint';
 import { DashboardSummary } from './components/DashboardSummary';
 import { ComplaintList } from './components/ComplaintList';
@@ -52,9 +54,26 @@ import { ComplaintForm } from './components/ComplaintForm';
 import { ComplaintDetailDrawer } from './components/ComplaintDetailDrawer';
 import { NotificationBell } from './components/NotificationBell';
 import { FaqSection } from './components/FaqSection';
+import { StaffPinModal } from './components/StaffPinModal';
 
 const STORAGE_KEY = 'aduan_humas_complaints_v3';
 const STORAGE_NOTIF_KEY = 'aduan_humas_notifications_v3';
+const STORAGE_MY_IDS_KEY = 'aduan_humas_my_ids_v1';
+
+function getSystemTheme(): 'light' | 'dark' {
+  if (typeof window === 'undefined') return 'light';
+  try {
+    if (
+      window.matchMedia &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches
+    ) {
+      return 'dark';
+    }
+  } catch {
+    // Ignore media query errors
+  }
+  return 'light';
+}
 
 function buildInitialStatusHistory(timeline: TimelineEvent[]): StatusChangeEntry[] {
   return timeline.map((event) => ({
@@ -147,6 +166,9 @@ function normalizeComplaint(raw: Partial<Complaint>): Complaint {
       : undefined,
     reporterName: raw.reporterName ?? 'Anonim',
     reporterContact: raw.reporterContact ?? '-',
+    reporterPhone: raw.reporterPhone,
+    reporterEmail: raw.reporterEmail,
+    isAnonymous: raw.isAnonymous,
     truthConfirmed: raw.truthConfirmed ?? true,
     status,
     urgency: raw.urgency === 'prioritas' ? 'prioritas' : 'normal',
@@ -196,6 +218,19 @@ function loadStoredNotifications(): AppNotification[] {
     return INITIAL_NOTIFICATIONS;
   } catch {
     return INITIAL_NOTIFICATIONS;
+  }
+}
+
+function loadStoredMyIds(): string[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_MY_IDS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === 'string')
+      : [];
+  } catch {
+    return [];
   }
 }
 
@@ -330,10 +365,22 @@ export default function App() {
     string | null
   >(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [isStaffMode, setIsStaffMode] = useState(false);
+  const [isStaffPinModalOpen, setIsStaffPinModalOpen] = useState(false);
+  const [myComplaintIds, setMyComplaintIds] =
+    useState<string[]>(loadStoredMyIds);
+  const [listSectionTab, setListSectionTab] = useState<
+    'daftar' | 'tindak_lanjut'
+  >('daftar');
+  const [activeSummaryTab, setActiveSummaryTab] = useState<
+    'ringkasan' | 'statistik'
+  >('ringkasan');
+  const [theme, setTheme] = useState<'light' | 'dark'>(getSystemTheme);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [hasScrolled, setHasScrolled] = useState(false);
   const [hideScrollHint, setHideScrollHint] = useState(false);
   const [showBackToTop, setShowBackToTop] = useState(false);
+  const [isFooterVisible, setIsFooterVisible] = useState(false);
 
   const prefersReducedMotion = useReducedMotion();
   const { scrollYProgress } = useScroll();
@@ -343,12 +390,30 @@ export default function App() {
     restDelta: 0.001,
   });
 
+  const footerRef = useRef<HTMLElement | null>(null);
   const caraKerjaRef = useRef<HTMLDivElement | null>(null);
   const caraKerjaInView = useInView(caraKerjaRef, {
     once: true,
     amount: 0.25,
   });
   const [caraKerjaRevealed, setCaraKerjaRevealed] = useState(false);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle('dark', theme === 'dark');
+    root.style.colorScheme = theme;
+  }, [theme]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    setTheme(mq.matches ? 'dark' : 'light');
+    const handleMediaChange = (e: MediaQueryListEvent) => {
+      setTheme(e.matches ? 'dark' : 'light');
+    };
+    mq.addEventListener('change', handleMediaChange);
+    return () => mq.removeEventListener('change', handleMediaChange);
+  }, []);
 
   useEffect(() => {
     if (caraKerjaInView) {
@@ -385,11 +450,19 @@ export default function App() {
       setHasScrolled(y > 8);
       setHideScrollHint(y > 40);
       setShowBackToTop(y > 360);
+      if (footerRef.current) {
+        const rect = footerRef.current.getBoundingClientRect();
+        setIsFooterVisible(rect.top < window.innerHeight - 24);
+      }
     };
 
     handleScroll();
     window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => window.removeEventListener('scroll', handleScroll);
+    window.addEventListener('resize', handleScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      window.removeEventListener('resize', handleScroll);
+    };
   }, []);
 
   useEffect(() => {
@@ -437,6 +510,17 @@ export default function App() {
   }, [notifications]);
 
   useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_MY_IDS_KEY,
+        JSON.stringify(myComplaintIds)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [myComplaintIds]);
+
+  useEffect(() => {
     if (!toastMessage) return;
     const timer = window.setTimeout(() => {
       setToastMessage(null);
@@ -449,6 +533,26 @@ export default function App() {
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
+  };
+
+  const toggleStaffMode = () => {
+    if (isStaffMode) {
+      setIsStaffMode(false);
+      showToast(
+        'Anda telah keluar dari Mode Petugas. Tampilan kembali ke mode warga.'
+      );
+    } else {
+      setMobileMenuOpen(false);
+      setIsStaffPinModalOpen(true);
+    }
+  };
+
+  const handleConfirmStaffPin = () => {
+    setIsStaffMode(true);
+    setIsStaffPinModalOpen(false);
+    showToast(
+      'Mode Petugas aktif. Tombol verifikasi dan tindak lanjut kini ditampilkan.'
+    );
   };
 
   const pushNotification = (
@@ -477,27 +581,45 @@ export default function App() {
   const handleFilterByStatusFromSummary = (
     status: ComplaintStatus | 'semua'
   ) => {
+    setListSectionTab('daftar');
     setStatusFilter(status);
     setCategoryFilter('semua');
     scrollToSection('cek-status');
   };
 
   const handleFilterByCategoryFromSummary = (category: ComplaintCategory) => {
+    setListSectionTab('daftar');
     setStatusFilter('semua');
     setCategoryFilter(category);
     scrollToSection('cek-status');
   };
 
+  const handleClaimMyComplaints = (ids: string[]) => {
+    if (ids.length === 0) return;
+    setMyComplaintIds((prev) => {
+      const merged = new Set([...ids, ...prev]);
+      return Array.from(merged);
+    });
+  };
+
+  const handleRemoveMyComplaint = (id: string) => {
+    setMyComplaintIds((prev) => prev.filter((itemId) => itemId !== id));
+    showToast('Aduan dilepas dari daftar Tindak Lanjut Anda.');
+  };
+
   const handleCreateComplaint = (input: NewComplaintInput): string => {
     const now = new Date().toISOString();
-    const contactKey = normalizeContactKey(input.reporterContact);
-    const todayCount = complaints.filter(
-      (item) =>
-        isSameLocalDay(item.createdAt, now) &&
-        normalizeContactKey(item.reporterContact) === contactKey
-    ).length;
+    const newContactKeys = getComplaintContactsForLimit(input);
+    const maxTodayCount = newContactKeys.reduce((max, key) => {
+      const countForKey = complaints.filter(
+        (item) =>
+          isSameLocalDay(item.createdAt, now) &&
+          getComplaintContactsForLimit(item).includes(key)
+      ).length;
+      return Math.max(max, countForKey);
+    }, 0);
 
-    if (todayCount >= DAILY_COMPLAINT_LIMIT) {
+    if (maxTodayCount >= DAILY_COMPLAINT_LIMIT) {
       showToast(
         'Mohon maaf, kontak ini sudah mencapai batas 5 aduan untuk hari ini. Silakan coba lagi besok.'
       );
@@ -506,11 +628,15 @@ export default function App() {
 
     const ticketCode = generateNextTicketCode(complaints);
     const newId = `cmp-${Date.now()}`;
+    const publicActorLabel = formatReporterDisplayName(input.reporterName, {
+      isStaffMode: false,
+      isAnonymous: input.isAnonymous,
+    });
     const initialEvent: TimelineEvent = {
       id: `tl-${Date.now()}-1`,
       timestamp: now,
       title: 'Keluhan diterima sistem (Belum terverifikasi)',
-      detail: `Laporan masuk dari ${input.reporterName} dengan pernyataan kebenaran informasi dan menunggu pemeriksaan staf.`,
+      detail: `Laporan masuk dari ${publicActorLabel} dengan pernyataan kebenaran informasi dan menunggu pemeriksaan staf.`,
       actor: 'Pelapor',
       stage: 'masuk',
     };
@@ -539,6 +665,7 @@ export default function App() {
     };
 
     setComplaints((prev) => [created, ...prev]);
+    setMyComplaintIds((prev) => (prev.includes(newId) ? prev : [newId, ...prev]));
     setStatusFilter('semua');
     setCategoryFilter('semua');
     setExternalTicketLookup(ticketCode);
@@ -547,7 +674,7 @@ export default function App() {
       complaintId: newId,
       ticketCode,
       title: 'Keluhan baru masuk',
-      message: `${input.reporterName} melaporkan: ${input.title}`,
+      message: `${publicActorLabel} melaporkan: ${input.title}`,
       timestamp: now,
       type: 'masuk',
     });
@@ -1087,6 +1214,7 @@ export default function App() {
   const handleDeleteComplaint = (id: string) => {
     const target = complaints.find((item) => item.id === id);
     setComplaints((prev) => prev.filter((item) => item.id !== id));
+    setMyComplaintIds((prev) => prev.filter((itemId) => itemId !== id));
     setNotifications((prev) => prev.filter((n) => n.complaintId !== id));
     if (target) {
       showToast(`Keluhan ${target.ticketCode} telah dihapus.`);
@@ -1109,7 +1237,9 @@ export default function App() {
   };
 
   const handleResetDemoData = () => {
+    const validIds = new Set(INITIAL_COMPLAINTS.map((c) => c.id));
     setComplaints(INITIAL_COMPLAINTS);
+    setMyComplaintIds((prev) => prev.filter((id) => validIds.has(id)));
     setNotifications(INITIAL_NOTIFICATIONS);
     setStatusFilter('semua');
     setCategoryFilter('semua');
@@ -1127,13 +1257,20 @@ export default function App() {
       (c.currentFlowStep === 6 && !c.rating)
   ).length;
 
+  const myComplaintsCount = complaints.filter((c) =>
+    myComplaintIds.includes(c.id)
+  ).length;
+  const followUpNavBadgeCount = isStaffMode
+    ? followUpPendingCount
+    : myComplaintsCount;
+
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-screen overflow-x-clip bg-slate-50 text-slate-900 flex flex-col pb-16 lg:pb-0">
+      <div className="min-h-screen overflow-x-clip bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-0">
         {/* Garis progres tipis berwarna biru di paling atas */}
         <motion.div
           aria-hidden="true"
-          className="fixed top-0 left-0 right-0 h-[3px] bg-blue-600 origin-left z-50 pointer-events-none"
+          className="fixed top-0 left-0 right-0 h-[3px] bg-blue-600 dark:bg-blue-500 origin-left z-50 pointer-events-none"
           style={{
             scaleX: prefersReducedMotion ? scrollYProgress : smoothProgress,
           }}
@@ -1142,10 +1279,10 @@ export default function App() {
         {/* Sticky Pill Top Navbar */}
         <header className="sticky top-3 z-40 px-3 sm:px-6 pointer-events-none">
           <div
-            className={`pointer-events-auto max-w-6xl mx-auto rounded-full bg-white/95 backdrop-blur-md border px-3.5 sm:px-5 h-14 flex items-center justify-between gap-2 xl:gap-4 transition-all duration-200 ${
+            className={`pointer-events-auto max-w-6xl mx-auto rounded-full bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border px-4 sm:px-5 h-14 flex items-center justify-between gap-3 transition-all duration-200 ${
               hasScrolled
-                ? 'border-slate-200/95 shadow-md'
-                : 'border-slate-200/75 shadow-xs'
+                ? 'border-slate-300 dark:border-slate-700 shadow-md'
+                : 'border-slate-300/80 dark:border-slate-700/80 shadow-xs'
             }`}
           >
             {/* Zone 1: Brand Logo */}
@@ -1155,9 +1292,9 @@ export default function App() {
                 e.preventDefault();
                 scrollToSection('beranda');
               }}
-              className="flex items-center gap-2 text-slate-900 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-full"
+              className="flex items-center gap-2 text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-full"
             >
-              <span className="w-8 h-8 rounded-full bg-blue-700 text-white flex items-center justify-center shrink-0">
+              <span className="w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0">
                 <svg
                   viewBox="0 0 24 24"
                   fill="none"
@@ -1173,15 +1310,15 @@ export default function App() {
                   <path d="M8 13h5" />
                 </svg>
               </span>
-              <span className="text-sm sm:text-base font-bold tracking-tight">
-                Aduan <span className="text-blue-700">Humas</span>
+              <span className="text-base font-bold tracking-tight">
+                Aduan <span className="text-blue-600 dark:text-blue-400">Humas</span>
               </span>
             </a>
 
-            {/* Zone 2: Laptop & Layar Lebar Menu Links (Beranda, Cara Kerja, Buat Aduan, Cek Status, Keluhan, Tindak Lanjut, Statistik) */}
+            {/* Zone 2: Laptop & Layar Lebar Menu Links */}
             <nav
               aria-label="Menu navigasi utama"
-              className="hidden lg:flex items-center gap-2.5 xl:gap-4 text-xs xl:text-[13px] font-medium text-slate-600 min-w-0"
+              className="hidden lg:flex items-center gap-3 xl:gap-5 text-sm font-medium text-slate-700 dark:text-slate-200 min-w-0"
             >
               <a
                 href="#beranda"
@@ -1189,7 +1326,7 @@ export default function App() {
                   e.preventDefault();
                   scrollToSection('beranda');
                 }}
-                className="hover:text-blue-700 underline-offset-4 hover:underline transition-colors duration-200 whitespace-nowrap shrink-0"
+                className="hover:text-blue-700 dark:hover:text-blue-400 underline-offset-4 hover:underline transition-colors duration-200 whitespace-nowrap shrink-0"
               >
                 Beranda
               </a>
@@ -1199,44 +1336,36 @@ export default function App() {
                   e.preventDefault();
                   scrollToSection('cara-kerja');
                 }}
-                className="hover:text-blue-700 underline-offset-4 hover:underline transition-colors duration-200 whitespace-nowrap shrink-0"
+                className="hover:text-blue-700 dark:hover:text-blue-400 underline-offset-4 hover:underline transition-colors duration-200 whitespace-nowrap shrink-0"
               >
                 Cara Kerja
-              </a>
-              <a
-                href="#buat-aduan"
-                onClick={(e) => {
-                  e.preventDefault();
-                  scrollToSection('buat-aduan');
-                }}
-                className="hover:text-blue-700 underline-offset-4 hover:underline transition-colors duration-200 whitespace-nowrap shrink-0"
-              >
-                Buat Aduan
               </a>
               <a
                 href="#cek-status"
                 onClick={(e) => {
                   e.preventDefault();
+                  setListSectionTab('daftar');
                   setStatusFilter('semua');
                   setCategoryFilter('semua');
                   scrollToSection('cek-status');
                 }}
-                className="hover:text-blue-700 underline-offset-4 hover:underline transition-colors duration-200 whitespace-nowrap shrink-0"
+                className="hover:text-blue-700 dark:hover:text-blue-400 underline-offset-4 hover:underline transition-colors duration-200 whitespace-nowrap shrink-0"
               >
                 Cek Status
               </a>
               <button
                 type="button"
                 onClick={() => {
+                  setListSectionTab('daftar');
                   setStatusFilter('baru');
                   setCategoryFilter('semua');
                   scrollToSection('cek-status');
                 }}
-                className="inline-flex items-center gap-1 hover:text-blue-700 underline-offset-4 hover:underline transition-colors duration-200 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 hover:text-blue-700 dark:hover:text-blue-400 underline-offset-4 hover:underline transition-colors duration-200 whitespace-nowrap shrink-0"
               >
                 <span>Keluhan</span>
                 {newUnverifiedCount > 0 && (
-                  <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-blue-600 text-white text-[10px] font-bold tabular-nums inline-flex items-center justify-center leading-none">
+                  <span className="min-w-[22px] h-[22px] px-1.5 rounded-full bg-blue-600 text-white text-sm font-bold tabular-nums inline-flex items-center justify-center leading-none">
                     {newUnverifiedCount > 99 ? '99+' : newUnverifiedCount}
                   </span>
                 )}
@@ -1244,32 +1373,35 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  setStatusFilter('diproses');
-                  setCategoryFilter('semua');
+                  setListSectionTab('tindak_lanjut');
                   scrollToSection('cek-status');
                 }}
-                className="inline-flex items-center gap-1 hover:text-blue-700 underline-offset-4 hover:underline transition-colors duration-200 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 hover:text-blue-700 dark:hover:text-blue-400 underline-offset-4 hover:underline transition-colors duration-200 whitespace-nowrap shrink-0"
               >
                 <span>Tindak Lanjut</span>
-                {followUpPendingCount > 0 && (
-                  <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-amber-600 text-white text-[10px] font-bold tabular-nums inline-flex items-center justify-center leading-none">
-                    {followUpPendingCount > 99 ? '99+' : followUpPendingCount}
+                {followUpNavBadgeCount > 0 && (
+                  <span
+                    className={`min-w-[22px] h-[22px] px-1.5 rounded-full text-white text-sm font-bold tabular-nums inline-flex items-center justify-center leading-none ${
+                      isStaffMode ? 'bg-amber-600' : 'bg-blue-600'
+                    }`}
+                  >
+                    {followUpNavBadgeCount > 99 ? '99+' : followUpNavBadgeCount}
                   </span>
                 )}
               </button>
-              <a
-                href="#ringkasan"
-                onClick={(e) => {
-                  e.preventDefault();
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveSummaryTab('statistik');
                   scrollToSection('ringkasan');
                 }}
-                className="hover:text-blue-700 underline-offset-4 hover:underline transition-colors duration-200 whitespace-nowrap shrink-0"
+                className="hover:text-blue-700 dark:hover:text-blue-400 underline-offset-4 hover:underline transition-colors duration-200 whitespace-nowrap shrink-0"
               >
                 Statistik
-              </a>
+              </button>
             </nav>
 
-            {/* Zone 3: Kontak (Desktop Right), Notification Bell, Buat Aduan CTA (Desktop), Mobile/Tablet Menu Button */}
+            {/* Zone 3: Kontak, Mode Petugas, Notification Bell, Mobile Menu Button */}
             <div className="flex items-center gap-2 xl:gap-3 shrink-0">
               <a
                 href="#kontak"
@@ -1277,10 +1409,30 @@ export default function App() {
                   e.preventDefault();
                   scrollToSection('kontak');
                 }}
-                className="hidden lg:inline-flex items-center text-xs xl:text-[13px] font-medium text-slate-600 hover:text-blue-700 underline-offset-4 hover:underline transition-colors duration-200 whitespace-nowrap shrink-0 lg:border-l lg:border-slate-200 lg:pl-3"
+                className="hidden lg:inline-flex items-center text-sm font-medium text-slate-700 dark:text-slate-200 hover:text-blue-700 dark:hover:text-blue-400 underline-offset-4 hover:underline transition-colors duration-200 whitespace-nowrap shrink-0 lg:border-l lg:border-slate-300 dark:lg:border-slate-700 lg:pl-3"
               >
                 Kontak
               </a>
+
+              {isStaffMode ? (
+                <span
+                  aria-label="Mode Petugas aktif"
+                  className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-semibold rounded-full bg-blue-600 text-white whitespace-nowrap shrink-0"
+                >
+                  <Shield className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Mode Petugas</span>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={toggleStaffMode}
+                  title="Masuk ke Mode Petugas (memerlukan PIN)"
+                  className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-semibold rounded-full border bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border-slate-300 dark:border-slate-600 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors duration-200 whitespace-nowrap shrink-0"
+                >
+                  <Shield className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Masuk Petugas</span>
+                </button>
+              )}
 
               <NotificationBell
                 notifications={notifications}
@@ -1290,18 +1442,10 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => scrollToSection('buat-aduan')}
-                className="hidden lg:inline-flex items-center px-3.5 xl:px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-full shadow-xs transition-colors duration-200 whitespace-nowrap shrink-0"
-              >
-                Buat Aduan
-              </button>
-
-              <button
-                type="button"
                 onClick={() => setMobileMenuOpen((prev) => !prev)}
                 aria-label={mobileMenuOpen ? 'Tutup menu' : 'Buka menu'}
                 aria-expanded={mobileMenuOpen}
-                className="lg:hidden p-2 text-slate-700 hover:text-slate-900 hover:bg-slate-100 rounded-full transition-colors duration-200"
+                className="lg:hidden p-2 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full transition-colors duration-200"
               >
                 {mobileMenuOpen ? (
                   <X className="w-5 h-5" />
@@ -1312,11 +1456,38 @@ export default function App() {
             </div>
           </div>
 
+          {/* Banner Status Mode Petugas di Header saat Aktif */}
+          {isStaffMode && (
+            <div
+              role="region"
+              aria-label="Status Mode Petugas"
+              className="pointer-events-auto max-w-6xl mx-auto mt-2 rounded-2xl bg-blue-50/95 dark:bg-slate-900/95 backdrop-blur-md border border-blue-300 dark:border-blue-700 px-4 py-2 shadow-sm flex flex-wrap items-center justify-between gap-2.5"
+            >
+              <div className="flex flex-wrap items-center gap-2 text-sm text-blue-950 dark:text-blue-100">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-600 text-white font-semibold">
+                  <Shield className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Mode Petugas</span>
+                </span>
+                <span className="hidden sm:inline text-slate-700 dark:text-slate-300">
+                  Tombol verifikasi, tindak lanjut, dan rincian pelapor aktif.
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={toggleStaffMode}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-sm font-semibold text-blue-900 dark:text-blue-100 bg-white dark:bg-slate-800 border border-blue-300 dark:border-blue-600 hover:bg-blue-100 dark:hover:bg-slate-700 rounded-xl transition-colors whitespace-nowrap shrink-0"
+              >
+                <span>Keluar dari Mode Petugas</span>
+              </button>
+            </div>
+          )}
+
           {/* Mobile & Tablet Navigation Panel */}
           {mobileMenuOpen && (
             <nav
               aria-label="Menu navigasi seluler dan tablet"
-              className="pointer-events-auto lg:hidden mt-2 max-w-6xl mx-auto rounded-2xl border border-slate-200 bg-white/95 backdrop-blur-md shadow-lg px-4 py-3 space-y-1"
+              className="pointer-events-auto lg:hidden mt-2 max-w-6xl mx-auto rounded-2xl border border-slate-300 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-lg px-4 py-3 space-y-1"
             >
               {MOBILE_MENU_ITEMS.map((item) => (
                 <a
@@ -1326,16 +1497,37 @@ export default function App() {
                     e.preventDefault();
                     setMobileMenuOpen(false);
                     if (item.id === 'cek-status') {
+                      setListSectionTab('daftar');
                       setStatusFilter('semua');
                       setCategoryFilter('semua');
                     }
                     scrollToSection(item.id);
                   }}
-                  className="block px-3 py-2.5 text-sm font-medium text-slate-700 hover:text-blue-700 hover:bg-blue-50/60 rounded-xl transition-colors duration-200"
+                  className="block px-3 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-100 hover:text-blue-700 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-slate-800 rounded-xl transition-colors duration-200"
                 >
                   {item.label}
                 </a>
               ))}
+
+              <div className="pt-2 mt-2 border-t border-slate-200 dark:border-slate-700 px-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    toggleStaffMode();
+                  }}
+                  className={`inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold rounded-xl border transition-colors ${
+                    isStaffMode
+                      ? 'bg-blue-600 text-white border-blue-600 hover:bg-blue-700'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border-slate-300 dark:border-slate-600 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <Shield className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {isStaffMode ? 'Keluar dari Mode Petugas' : 'Masuk Petugas'}
+                  </span>
+                </button>
+              </div>
             </nav>
           )}
         </header>
@@ -1345,7 +1537,7 @@ export default function App() {
           {/* 1. Beranda / Hero Section */}
           <section
             id="beranda"
-            className="relative -mt-14 pt-14 bg-gradient-to-b from-blue-50/75 via-white to-slate-50 border-b border-slate-200/80"
+            className="relative -mt-14 pt-14 bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800"
           >
             <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-14 pb-12 sm:pt-24 sm:pb-20 text-center">
               <motion.h1
@@ -1357,9 +1549,9 @@ export default function App() {
                   duration: prefersReducedMotion ? 0 : 0.5,
                   ease: [0.16, 1, 0.3, 1],
                 }}
-                className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-slate-900 text-balance"
+                className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-slate-900 dark:text-slate-100 text-balance"
               >
-                Aduan <span className="text-blue-700">Humas</span>
+                Aduan <span className="text-blue-700 dark:text-blue-400">Humas</span>
               </motion.h1>
 
               <motion.p
@@ -1372,7 +1564,7 @@ export default function App() {
                   delay: prefersReducedMotion ? 0 : 0.15,
                   ease: [0.16, 1, 0.3, 1],
                 }}
-                className="mt-5 text-lg sm:text-xl text-slate-600 max-w-2xl mx-auto leading-relaxed"
+                className="mt-5 text-lg sm:text-xl text-slate-700 dark:text-slate-300 max-w-2xl mx-auto leading-relaxed"
               >
                 Sampaikan keluhan Anda dengan mudah, kami bantu tindak lanjuti.
               </motion.p>
@@ -1398,8 +1590,11 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => scrollToSection('cek-status')}
-                  className="px-8 py-4 text-base font-semibold text-blue-800 bg-blue-100 hover:bg-blue-200 border border-blue-200 rounded-xl transition-colors duration-200 whitespace-nowrap"
+                  onClick={() => {
+                    setListSectionTab('daftar');
+                    scrollToSection('cek-status');
+                  }}
+                  className="px-8 py-4 text-base font-semibold text-blue-900 dark:text-blue-100 bg-blue-100 dark:bg-blue-950/70 hover:bg-blue-200 dark:hover:bg-blue-900 border border-blue-300 dark:border-blue-700 rounded-xl transition-colors duration-200 whitespace-nowrap"
                 >
                   Cek Status Aduan
                 </button>
@@ -1417,7 +1612,7 @@ export default function App() {
                       : { opacity: 1, pointerEvents: 'auto' }
                   }
                   transition={{ duration: 0.2 }}
-                  className="inline-flex flex-col items-center gap-1 text-xs font-medium text-slate-500 hover:text-blue-700 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-md px-2 py-1"
+                  className="inline-flex flex-col items-center gap-1 text-sm font-semibold text-slate-600 dark:text-slate-300 hover:text-blue-700 dark:hover:text-blue-400 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-md px-2 py-1"
                 >
                   <span>Scroll ke bawah</span>
                   <motion.span
@@ -1447,17 +1642,17 @@ export default function App() {
           {/* 2. Section 01 — Cara Kerja (Garis Vertikal & Titik Menyala Berurutan) */}
           <section
             id="cara-kerja"
-            className="py-14 sm:py-20 bg-white border-b border-slate-200/80"
+            className="py-14 sm:py-20 bg-slate-50/70 dark:bg-slate-900/40 border-b border-slate-200 dark:border-slate-800"
           >
             <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
               <RevealSection className="max-w-2xl">
-                <div className="text-xs font-semibold text-blue-700 font-mono tabular-nums">
+                <div className="text-sm font-semibold text-blue-700 dark:text-blue-400 tabular-nums">
                   01 — Cara Kerja
                 </div>
-                <h2 className="mt-1.5 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 text-balance">
+                <h2 className="mt-1.5 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100 text-balance">
                   Empat Langkah Mudah Melapor
                 </h2>
-                <p className="mt-1.5 text-sm sm:text-base text-slate-600">
+                <p className="mt-1.5 text-base text-slate-600 dark:text-slate-300">
                   Ikuti alur sederhana berikut dari saat Anda menulis keluhan hingga menerima penyelesaian.
                 </p>
               </RevealSection>
@@ -1466,10 +1661,10 @@ export default function App() {
                 {/* Garis vertikal latar dan garis biru yang terisi perlahan sekali saja */}
                 <div
                   aria-hidden="true"
-                  className="absolute left-[17px] top-4 bottom-4 w-0.5 bg-slate-200 rounded-full overflow-hidden"
+                  className="absolute left-[17px] top-4 bottom-4 w-0.5 bg-slate-300 dark:bg-slate-700 rounded-full overflow-hidden"
                 >
                   <motion.div
-                    className="w-full h-full bg-blue-600 origin-top rounded-full"
+                    className="w-full h-full bg-blue-600 dark:bg-blue-500 origin-top rounded-full"
                     initial={
                       prefersReducedMotion ? { scaleY: 1 } : { scaleY: 0 }
                     }
@@ -1485,6 +1680,9 @@ export default function App() {
                 <ol className="relative space-y-8">
                   {HOW_IT_WORKS_STEPS.map((step, index) => {
                     const stepDelay = prefersReducedMotion ? 0 : index * 0.22;
+                    const inactiveBg = theme === 'dark' ? '#0f172a' : '#ffffff';
+                    const inactiveBorder = theme === 'dark' ? '#475569' : '#94a3b8';
+                    const inactiveColor = theme === 'dark' ? '#cbd5e1' : '#475569';
                     return (
                       <motion.li
                         key={step.number}
@@ -1507,30 +1705,30 @@ export default function App() {
                           initial={
                             prefersReducedMotion
                               ? {
-                                  backgroundColor: '#1d4ed8',
-                                  borderColor: '#1d4ed8',
+                                  backgroundColor: '#2563eb',
+                                  borderColor: '#2563eb',
                                   color: '#ffffff',
                                   scale: 1,
                                 }
                               : {
-                                  backgroundColor: '#ffffff',
-                                  borderColor: '#cbd5e1',
-                                  color: '#94a3b8',
+                                  backgroundColor: inactiveBg,
+                                  borderColor: inactiveBorder,
+                                  color: inactiveColor,
                                   scale: 0.92,
                                 }
                           }
                           animate={
                             isCaraKerjaVisible
                               ? {
-                                  backgroundColor: '#1d4ed8',
-                                  borderColor: '#1d4ed8',
+                                  backgroundColor: '#2563eb',
+                                  borderColor: '#2563eb',
                                   color: '#ffffff',
                                   scale: 1,
                                 }
                               : {
-                                  backgroundColor: '#ffffff',
-                                  borderColor: '#cbd5e1',
-                                  color: '#94a3b8',
+                                  backgroundColor: inactiveBg,
+                                  borderColor: inactiveBorder,
+                                  color: inactiveColor,
                                   scale: 0.92,
                                 }
                           }
@@ -1539,16 +1737,16 @@ export default function App() {
                             delay: stepDelay,
                             ease: [0.16, 1, 0.3, 1],
                           }}
-                          className="relative z-10 w-9 h-9 rounded-full border-2 ring-4 ring-white flex items-center justify-center font-mono text-sm font-bold tabular-nums shrink-0"
+                          className="relative z-10 w-9 h-9 rounded-full border-2 ring-4 ring-slate-50 dark:ring-slate-950 flex items-center justify-center text-sm font-bold tabular-nums shrink-0"
                         >
                           {step.number}
                         </motion.span>
 
                         <div className="pt-1 pb-1 space-y-1">
-                          <h3 className="text-base sm:text-lg font-bold text-slate-900 leading-snug">
+                          <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 leading-snug">
                             {step.title}
                           </h3>
-                          <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
+                          <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed">
                             {step.description}
                           </p>
                         </div>
@@ -1563,11 +1761,15 @@ export default function App() {
           {/* 3. Section 02 — Ringkasan Keluhan & Statistik */}
           <section
             id="ringkasan"
-            className="py-14 sm:py-20 bg-slate-50 border-b border-slate-200/80"
+            className="py-14 sm:py-20 bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800"
           >
             <RevealSection className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
               <DashboardSummary
                 complaints={complaints}
+                isStaffMode={isStaffMode}
+                activeTab={activeSummaryTab}
+                onTabChange={setActiveSummaryTab}
+                onToggleStaffMode={toggleStaffMode}
                 onFilterByStatus={handleFilterByStatusFromSummary}
                 onFilterByCategory={handleFilterByCategoryFromSummary}
                 onSelectComplaint={(c) => {
@@ -1575,7 +1777,6 @@ export default function App() {
                   setSelectedComplaintId(c.id);
                 }}
                 onValidateAction={handleSelectValidation}
-                onNavigateToForm={() => scrollToSection('buat-aduan')}
               />
             </RevealSection>
           </section>
@@ -1583,13 +1784,14 @@ export default function App() {
           {/* 4. Section 03 — Buat Aduan */}
           <section
             id="buat-aduan"
-            className="py-14 sm:py-20 bg-white border-b border-slate-200/80"
+            className="py-14 sm:py-20 bg-slate-50/70 dark:bg-slate-900/40 border-b border-slate-200 dark:border-slate-800"
           >
             <RevealSection className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
               <ComplaintForm
                 complaints={complaints}
                 onSubmit={handleCreateComplaint}
                 onViewTicket={(ticket) => {
+                  setListSectionTab('daftar');
                   setExternalTicketLookup(ticket);
                   scrollToSection('cek-status');
                 }}
@@ -1597,14 +1799,21 @@ export default function App() {
             </RevealSection>
           </section>
 
-          {/* 5. Section 04 — Cek Status & Daftar Keluhan */}
+          {/* 5. Section 04 — Cek Status, Daftar Keluhan & Tindak Lanjut */}
           <section
             id="cek-status"
-            className="py-14 sm:py-20 bg-slate-50 border-b border-slate-200/80"
+            className="py-14 sm:py-20 bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800"
           >
             <RevealSection className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
               <ComplaintList
                 complaints={complaints}
+                isStaffMode={isStaffMode}
+                onToggleStaffMode={toggleStaffMode}
+                activeSectionTab={listSectionTab}
+                onSectionTabChange={setListSectionTab}
+                myComplaintIds={myComplaintIds}
+                onClaimMyComplaints={handleClaimMyComplaints}
+                onRemoveMyComplaint={handleRemoveMyComplaint}
                 statusFilter={statusFilter}
                 categoryFilter={categoryFilter}
                 externalTicketLookup={externalTicketLookup}
@@ -1615,7 +1824,6 @@ export default function App() {
                   setSelectedComplaintId(c.id);
                 }}
                 onValidateAction={handleSelectValidation}
-                onNavigateToForm={() => scrollToSection('buat-aduan')}
               />
             </RevealSection>
           </section>
@@ -1623,7 +1831,7 @@ export default function App() {
           {/* 6. Section 05 — Pertanyaan yang Sering Diajukan (FAQ Accordion) */}
           <section
             id="faq"
-            className="py-14 sm:py-20 bg-white border-b border-slate-200/80"
+            className="py-14 sm:py-20 bg-slate-50/70 dark:bg-slate-900/40 border-b border-slate-200 dark:border-slate-800"
           >
             <RevealSection className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
               <FaqSection />
@@ -1631,17 +1839,20 @@ export default function App() {
           </section>
 
           {/* 7. Section 06 — Kontak */}
-          <section id="kontak" className="py-14 sm:py-20 bg-slate-50">
+          <section
+            id="kontak"
+            className="pt-14 pb-16 sm:pt-20 sm:pb-24 bg-white dark:bg-slate-950"
+          >
             <RevealSection className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                 <div className="max-w-2xl">
-                  <div className="text-xs font-semibold text-blue-700 font-mono tabular-nums">
+                  <div className="text-sm font-semibold text-blue-700 dark:text-blue-400 tabular-nums">
                     06 — Kontak
                   </div>
-                  <h2 className="mt-1.5 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+                  <h2 className="mt-1.5 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
                     Butuh Bantuan Langsung?
                   </h2>
-                  <p className="mt-1.5 text-sm sm:text-base text-slate-600">
+                  <p className="mt-1.5 text-base text-slate-600 dark:text-slate-300">
                     Jika Anda mengalami kesulitan mengirim aduan atau ingin berkonsultasi langsung, silakan hubungi petugas Humas kami.
                   </p>
                 </div>
@@ -1649,74 +1860,74 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleResetDemoData}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg transition-colors duration-200 self-start sm:self-auto whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors duration-200 self-start sm:self-auto whitespace-nowrap shrink-0"
                 >
-                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <RotateCcw className="w-4 h-4" aria-hidden="true" />
                   <span>Pulihkan Data Contoh</span>
                 </button>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-                <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-2">
+                <div className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-5 space-y-2 shadow-xs">
                   <Phone
-                    className="w-5 h-5 text-blue-700"
+                    className="w-5 h-5 text-blue-700 dark:text-blue-400"
                     aria-hidden="true"
                   />
-                  <div className="text-xs font-medium text-slate-500">
+                  <div className="text-sm font-medium text-slate-600 dark:text-slate-300">
                     Telepon &amp; WhatsApp
                   </div>
-                  <div className="text-base font-semibold text-slate-900 tabular-nums">
+                  <div className="text-base font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
                     (021) 500-241
                   </div>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-sm text-slate-600 dark:text-slate-400">
                     Layanan cepat pengaduan warga
                   </p>
                 </div>
 
-                <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-2">
+                <div className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-5 space-y-2 shadow-xs">
                   <Mail
-                    className="w-5 h-5 text-blue-700"
+                    className="w-5 h-5 text-blue-700 dark:text-blue-400"
                     aria-hidden="true"
                   />
-                  <div className="text-xs font-medium text-slate-500">
+                  <div className="text-sm font-medium text-slate-600 dark:text-slate-300">
                     Email Resmi Humas
                   </div>
-                  <div className="text-base font-semibold text-slate-900">
+                  <div className="text-base font-semibold text-slate-900 dark:text-slate-100">
                     humas@layananwarga.id
                   </div>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-sm text-slate-600 dark:text-slate-400">
                     Dibalas pada jam kerja
                   </p>
                 </div>
 
-                <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-2">
+                <div className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-5 space-y-2 shadow-xs">
                   <Clock
-                    className="w-5 h-5 text-blue-700"
+                    className="w-5 h-5 text-blue-700 dark:text-blue-400"
                     aria-hidden="true"
                   />
-                  <div className="text-xs font-medium text-slate-500">
+                  <div className="text-sm font-medium text-slate-600 dark:text-slate-300">
                     Jam Layanan Petugas
                   </div>
-                  <div className="text-base font-semibold text-slate-900">
+                  <div className="text-base font-semibold text-slate-900 dark:text-slate-100">
                     Senin – Jumat, 08.00 – 16.00
                   </div>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-sm text-slate-600 dark:text-slate-400">
                     Laporan daring tetap diterima 24 jam
                   </p>
                 </div>
 
-                <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-2">
+                <div className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-5 space-y-2 shadow-xs">
                   <MapPin
-                    className="w-5 h-5 text-blue-700"
+                    className="w-5 h-5 text-blue-700 dark:text-blue-400"
                     aria-hidden="true"
                   />
-                  <div className="text-xs font-medium text-slate-500">
+                  <div className="text-sm font-medium text-slate-600 dark:text-slate-300">
                     Loket Tatap Muka
                   </div>
-                  <div className="text-base font-semibold text-slate-900">
+                  <div className="text-base font-semibold text-slate-900 dark:text-slate-100">
                     Balai Layanan Publik Lt. 1
                   </div>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-sm text-slate-600 dark:text-slate-400">
                     Jl. Merdeka No. 1, Pusat Kota
                   </p>
                 </div>
@@ -1725,62 +1936,96 @@ export default function App() {
           </section>
         </main>
 
-        {/* Quiet Footer with generous bottom clearance for mobile/tablet bottom nav & back-to-top button */}
-        <footer className="bg-white border-t border-slate-200 py-8 sm:py-10 pb-10 lg:pb-12">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-sm text-slate-600">
-            <span>Aduan Humas · Layanan Pengelolaan Keluhan Masyarakat</span>
-            <div className="flex flex-wrap items-center justify-center gap-5">
-              {NAV_ITEMS.map((item) => (
-                <a
-                  key={item.id}
-                  href={`#${item.id}`}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    scrollToSection(item.id);
-                  }}
-                  className="hover:text-blue-700 transition-colors duration-200 whitespace-nowrap"
-                >
-                  {item.label}
-                </a>
-              ))}
+        {/* Quiet Footer with generous bottom clearance above mobile/tablet bottom nav */}
+        <footer
+          ref={footerRef}
+          className="bg-slate-50 dark:bg-slate-900 border-t border-slate-300 dark:border-slate-700 py-8 sm:py-10 pb-10 lg:pb-12"
+        >
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-5 text-sm text-slate-700 dark:text-slate-300">
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+              <span className="font-medium text-center sm:text-left">
+                Aduan Humas · Layanan Pengelolaan Keluhan Masyarakat
+              </span>
+              <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+                {NAV_ITEMS.map((item) => (
+                  <a
+                    key={item.id}
+                    href={`#${item.id}`}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      scrollToSection(item.id);
+                    }}
+                    className="hover:text-blue-700 dark:hover:text-blue-400 transition-colors duration-200 whitespace-nowrap"
+                  >
+                    {item.label}
+                  </a>
+                ))}
+              </div>
+            </div>
+
+            <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-center sm:justify-between gap-3">
+              <button
+                type="button"
+                onClick={toggleStaffMode}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold rounded-lg border transition-colors ${
+                  isStaffMode
+                    ? 'bg-blue-600 text-white border-blue-600 hover:bg-blue-700'
+                    : 'bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700'
+                }`}
+              >
+                <Shield className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {isStaffMode ? 'Keluar dari Mode Petugas' : 'Masuk Petugas'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => scrollToSection('beranda')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap"
+              >
+                <ArrowUp className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Kembali ke atas</span>
+              </button>
             </div>
           </div>
         </footer>
 
-        {/* Bottom Navigation for HP & Tablet (Beranda, Keluhan, +, Tindak Lanjut, Statistik) */}
+        {/* Bottom Navigation for HP & Tablet */}
         <nav
           aria-label="Navigasi bawah seluler dan tablet"
-          className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-white/95 backdrop-blur-md border-t border-slate-200 px-2 grid grid-cols-5 items-center"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-40 min-h-16 h-auto pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-300 dark:border-slate-700 px-1.5 flex items-center justify-around"
         >
           <button
             type="button"
             onClick={() => scrollToSection('beranda')}
-            className="flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium text-slate-600 hover:text-blue-700 active:text-blue-700 transition-colors duration-200"
+            className="flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 py-1 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:text-blue-700 dark:hover:text-blue-400 active:text-blue-700 transition-colors duration-200"
           >
             <Home className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Beranda</span>
+            <span className="truncate max-w-full">Beranda</span>
           </button>
 
           <button
             type="button"
             onClick={() => {
+              setListSectionTab('daftar');
               setStatusFilter('baru');
               scrollToSection('cek-status');
             }}
-            className="relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium text-slate-600 hover:text-blue-700 active:text-blue-700 transition-colors duration-200"
+            className="flex-1 min-w-0 relative flex flex-col items-center justify-center gap-0.5 py-1 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:text-blue-700 dark:hover:text-blue-400 active:text-blue-700 transition-colors duration-200"
           >
             <span className="relative">
               <ClipboardList className="w-4 h-4 shrink-0" aria-hidden="true" />
               {newUnverifiedCount > 0 && (
-                <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-blue-600 text-white text-[10px] font-bold tabular-nums flex items-center justify-center leading-none">
+                <span className="absolute -top-2 -right-3 min-w-[18px] h-[18px] px-1 rounded-full bg-blue-600 text-white text-sm font-bold tabular-nums flex items-center justify-center leading-none">
                   {newUnverifiedCount > 99 ? '99+' : newUnverifiedCount}
                 </span>
               )}
             </span>
-            <span>Keluhan</span>
+            <span className="truncate max-w-full">Keluhan</span>
           </button>
 
-          <div className="flex items-center justify-center">
+          <div className="shrink-0 px-1.5 flex items-center justify-center">
             <button
               type="button"
               onClick={() => scrollToSection('buat-aduan')}
@@ -1794,29 +2039,36 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
-              setStatusFilter('diproses');
+              setListSectionTab('tindak_lanjut');
               scrollToSection('cek-status');
             }}
-            className="relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium text-slate-600 hover:text-blue-700 active:text-blue-700 transition-colors duration-200"
+            className="flex-1 min-w-0 relative flex flex-col items-center justify-center gap-0.5 py-1 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:text-blue-700 dark:hover:text-blue-400 active:text-blue-700 transition-colors duration-200"
           >
             <span className="relative">
               <ListChecks className="w-4 h-4 shrink-0" aria-hidden="true" />
-              {followUpPendingCount > 0 && (
-                <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-amber-600 text-white text-[10px] font-bold tabular-nums flex items-center justify-center leading-none">
-                  {followUpPendingCount > 99 ? '99+' : followUpPendingCount}
+              {followUpNavBadgeCount > 0 && (
+                <span
+                  className={`absolute -top-2 -right-3 min-w-[18px] h-[18px] px-1 rounded-full text-white text-sm font-bold tabular-nums flex items-center justify-center leading-none ${
+                    isStaffMode ? 'bg-amber-600' : 'bg-blue-600'
+                  }`}
+                >
+                  {followUpNavBadgeCount > 99 ? '99+' : followUpNavBadgeCount}
                 </span>
               )}
             </span>
-            <span className="whitespace-nowrap">Tindak Lanjut</span>
+            <span className="truncate max-w-full">Tindak Lanjut</span>
           </button>
 
           <button
             type="button"
-            onClick={() => scrollToSection('ringkasan')}
-            className="flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium text-slate-600 hover:text-blue-700 active:text-blue-700 transition-colors duration-200"
+            onClick={() => {
+              setActiveSummaryTab('statistik');
+              scrollToSection('ringkasan');
+            }}
+            className="flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 py-1 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:text-blue-700 dark:hover:text-blue-400 active:text-blue-700 transition-colors duration-200"
           >
             <BarChart3 className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Statistik</span>
+            <span className="truncate max-w-full">Statistik</span>
           </button>
         </nav>
 
@@ -1824,6 +2076,8 @@ export default function App() {
         <ComplaintDetailDrawer
           complaint={selectedComplaint}
           allComplaints={complaints}
+          isStaffMode={isStaffMode}
+          onToggleStaffMode={toggleStaffMode}
           initialIntent={drawerIntent}
           onClearIntent={() => setDrawerIntent(null)}
           onJumpToComplaint={(targetId) => {
@@ -1843,9 +2097,16 @@ export default function App() {
           onDelete={handleDeleteComplaint}
         />
 
-        {/* Tombol Bulat Kecil "Kembali ke atas" (Ikon Panah Saja) */}
+        {/* Modal PIN Sederhana untuk Masuk Mode Petugas */}
+        <StaffPinModal
+          isOpen={isStaffPinModalOpen}
+          onClose={() => setIsStaffPinModalOpen(false)}
+          onSuccess={handleConfirmStaffPin}
+        />
+
+        {/* Tombol Bulat Kecil "Kembali ke atas" (ditempatkan agar tidak menutupi tombol/teks penting di pojok kanan bawah) */}
         <AnimatePresence>
-          {showBackToTop && (
+          {showBackToTop && !isFooterVisible && (
             <motion.button
               type="button"
               onClick={() => scrollToSection('beranda')}
@@ -1859,9 +2120,9 @@ export default function App() {
               transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
               aria-label="Kembali ke atas"
               title="Kembali ke atas"
-              className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-40 w-11 h-11 rounded-full bg-white hover:bg-blue-50 text-blue-700 border border-slate-200 shadow-md flex items-center justify-center transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-3.5 sm:left-5 lg:left-auto lg:bottom-5 lg:right-5 xl:bottom-6 xl:right-6 z-30 w-10 h-10 rounded-full bg-white/95 dark:bg-slate-800/95 hover:bg-blue-50 dark:hover:bg-slate-700 text-blue-700 dark:text-blue-300 border border-slate-300 dark:border-slate-600 shadow-md flex items-center justify-center transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
             >
-              <ArrowUp className="w-5 h-5 shrink-0" aria-hidden="true" />
+              <ArrowUp className="w-4 h-4 shrink-0" aria-hidden="true" />
             </motion.button>
           )}
         </AnimatePresence>
@@ -1871,7 +2132,7 @@ export default function App() {
           <div
             role="status"
             aria-live="polite"
-            className="fixed bottom-32 lg:bottom-20 right-4 sm:right-6 z-50 max-w-sm bg-slate-900 text-white px-4 py-3 rounded-xl shadow-lg flex items-center gap-3 text-sm"
+            className="fixed bottom-[calc(8.25rem+env(safe-area-inset-bottom))] lg:bottom-20 right-4 sm:right-6 z-50 max-w-sm bg-slate-900 dark:bg-slate-800 border border-slate-700 dark:border-slate-600 text-white px-4 py-3 rounded-xl shadow-lg flex items-center gap-3 text-sm"
           >
             <CheckCircle2
               className="w-4 h-4 text-blue-400 shrink-0"
@@ -1882,7 +2143,7 @@ export default function App() {
               type="button"
               onClick={() => setToastMessage(null)}
               aria-label="Tutup notifikasi"
-              className="text-slate-400 hover:text-white p-0.5"
+              className="text-slate-300 hover:text-white p-0.5"
             >
               <X className="w-4 h-4" />
             </button>
