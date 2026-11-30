@@ -1,0 +1,133 @@
+import {
+  AlertCircle,
+  AlertTriangle,
+  Building2,
+  Car,
+  CheckCircle2,
+  Clock,
+  HelpCircle,
+  Leaf,
+  MessageSquare,
+  ShieldAlert,
+  ShieldCheck,
+  UserCheck,
+  Wrench,
+} from 'lucide-react';
+import {
+  ComplaintCategory,
+  ComplaintStatus,
+  ComplaintUrgency,
+  STATUS_LABELS,
+  ValidationState,
+} from '../types/complaint';
+
+interface StatusIndicatorProps {
+  status: ComplaintStatus;
+  validationState?: ValidationState;
+}
+
+export function StatusIndicator({
+  status,
+  validationState,
+}: StatusIndicatorProps) {
+  if (status === 'baru' && validationState === 'perlu_info') {
+    return (
+      <span className="inline-flex items-start gap-1.5 text-xs font-semibold text-amber-800 leading-snug">
+        <HelpCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
+        <span>Butuh informasi tambahan</span>
+      </span>
+    );
+  }
+
+  if (status === 'baru' && validationState === 'valid') {
+    return (
+      <span className="inline-flex items-start gap-1.5 text-xs font-semibold text-blue-700 leading-snug">
+        <ShieldCheck className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
+        <span>Terverifikasi</span>
+      </span>
+    );
+  }
+
+  if (status === 'baru') {
+    return (
+      <span className="inline-flex items-start gap-1.5 text-xs font-semibold text-slate-700 leading-snug">
+        <ShieldAlert
+          className="w-3.5 h-3.5 mt-0.5 text-blue-600 shrink-0"
+          aria-hidden="true"
+        />
+        <span>Belum terverifikasi</span>
+      </span>
+    );
+  }
+
+  if (status === 'diproses') {
+    return (
+      <span className="inline-flex items-start gap-1.5 text-xs font-semibold text-amber-700 leading-snug">
+        <Clock className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
+        <span>{STATUS_LABELS.diproses}</span>
+      </span>
+    );
+  }
+
+  if (status === 'tidak_valid') {
+    return (
+      <span className="inline-flex items-start gap-1.5 text-xs font-semibold text-rose-700 leading-snug">
+        <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
+        <span>{STATUS_LABELS.tidak_valid}</span>
+      </span>
+    );
+  }
+
+  return (
+    <span className="inline-flex items-start gap-1.5 text-xs font-semibold text-emerald-700 leading-snug">
+      <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
+      <span>{STATUS_LABELS.selesai}</span>
+    </span>
+  );
+}
+
+interface UrgencyIndicatorProps {
+  urgency: ComplaintUrgency;
+}
+
+export function UrgencyIndicator({ urgency }: UrgencyIndicatorProps) {
+  if (urgency === 'prioritas') {
+    return (
+      <span className="inline-flex items-center gap-1 text-xs font-medium text-rose-700 whitespace-nowrap shrink-0">
+        <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        <span>Prioritas</span>
+      </span>
+    );
+  }
+
+  return (
+    <span className="text-xs font-medium text-slate-500 whitespace-nowrap shrink-0">
+      Normal
+    </span>
+  );
+}
+
+interface CategoryIconProps {
+  category: ComplaintCategory;
+  className?: string;
+}
+
+export function CategoryIcon({
+  category,
+  className = 'w-4 h-4 shrink-0',
+}: CategoryIconProps) {
+  switch (category) {
+    case 'Infrastruktur & Jalan':
+      return <Wrench className={className} aria-hidden="true" />;
+    case 'Pelayanan Publik':
+      return <Building2 className={className} aria-hidden="true" />;
+    case 'Kebersihan & Lingkungan':
+      return <Leaf className={className} aria-hidden="true" />;
+    case 'Lalu Lintas & Parkir':
+      return <Car className={className} aria-hidden="true" />;
+    case 'Administrasi Kependudukan':
+      return <UserCheck className={className} aria-hidden="true" />;
+    case 'Lainnya':
+      return <MessageSquare className={className} aria-hidden="true" />;
+  }
+}

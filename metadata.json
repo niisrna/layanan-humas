@@ -1,0 +1,8 @@
+{
+  "name": "Aduan Humas",
+  "description": "Aplikasi web responsif untuk mengelola keluhan masyarakat, memantau status penanganan, dan mencatat laporan masuk.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
